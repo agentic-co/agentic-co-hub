@@ -48,7 +48,9 @@ from typing import Callable, Iterator, Optional, Sequence
 from agentco import migrations, policy
 from agentco.db import BUSY_TIMEOUT_MS, AnyConnection
 from agentco.pgadapter import PgConnection, is_postgres_target
-from agentco.sop import ASOP, SOP, SopLibrary, SopStatus, Step
+from agentco.sop import (
+    ASOP, PROVENANCE_KEY, SOP, SopLibrary, SopStatus, Step, provenance_of, validate_provenance,
+)
 from agentco.work import (
     PARENT_KEY,
     Queue,
@@ -164,7 +166,12 @@ ASOP_SCHEMA_COLUMNS: tuple[str, ...] = (
 # does not model the newest columns. Detected from the dataclass, not from a
 # version string, so what decides is the thing `_check_columns` asserts on.
 _ASOP_DECLARED = frozenset(f.name for f in fields(ASOP))
-ASOP_COLUMNS: tuple[str, ...] = tuple(c for c in ASOP_SCHEMA_COLUMNS if c in _ASOP_DECLARED)
+# Columns the HUB owns on the `asops` table: not fields of the record contract, so
+# not in `ASOP_SCHEMA_COLUMNS` (asserted against the dataclass) -- migration 0019.
+HUB_ASOP_COLUMNS: tuple[str, ...] = ("provenance",)
+ASOP_COLUMNS: tuple[str, ...] = (
+    tuple(c for c in ASOP_SCHEMA_COLUMNS if c in _ASOP_DECLARED) + HUB_ASOP_COLUMNS
+)
 # Columns the table has and this contract cannot model. A row with a value in
 # one is quarantined on read rather than read without it — see `_row_to_asop`.
 _ASOP_UNMODELLED: tuple[str, ...] = tuple(c for c in ASOP_SCHEMA_COLUMNS if c not in _ASOP_DECLARED)
@@ -744,6 +751,10 @@ class SqlQueue(_SqlBacked, Queue):
 def _asop_to_row(asop: ASOP) -> tuple:
     values = []
     for column in ASOP_COLUMNS:
+        if column == "provenance":
+            pointer = provenance_of(asop)
+            values.append(json.dumps(pointer, sort_keys=True) if pointer else None)
+            continue
         value = getattr(asop, column)
         if column == "status":
             value = asop.status.value
@@ -776,14 +787,20 @@ def _row_to_asop(row: sqlite3.Row) -> ASOP:
                 f"the installed asop-spec does not model. Upgrade asop-spec to read it."
             )
     data = dict(json.loads(row["unknown"] or "{}"))
+    pointer = row["provenance"] if "provenance" in keys else None
     for column in ASOP_COLUMNS:
+        if column == "provenance":
+            continue
         value = row[column]
         if column in _ASOP_JSON_COLUMNS:
             value = json.loads(value) if value is not None else _ASOP_JSON_EMPTY[column]
         data[column] = value
     data["status"] = SopStatus(data["status"])
     data["steps"] = [Step(**step) for step in data.get("steps") or []]
-    return ASOP(**{k: v for k, v in data.items() if k in _ASOP_DECLARED})
+    asop = ASOP(**{k: v for k, v in data.items() if k in _ASOP_DECLARED})
+    if pointer:
+        setattr(asop, PROVENANCE_KEY, validate_provenance(json.loads(pointer)))
+    return asop
 
 
 class SqlSopLibrary(_SqlBacked, SopLibrary):
@@ -928,7 +945,7 @@ class SqlSopLibrary(_SqlBacked, SopLibrary):
             return f"INSERT INTO asops ({quoted}) VALUES ({placeholders})"
 
         insert = insert_for(ASOP_COLUMNS + ("unknown",))
-        raw_columns = ASOP_SCHEMA_COLUMNS + ("unknown",)
+        raw_columns = ASOP_SCHEMA_COLUMNS + HUB_ASOP_COLUMNS + ("unknown",)
         insert_raw = insert_for(raw_columns)
         with self._read_tx() as conn:
             present = {

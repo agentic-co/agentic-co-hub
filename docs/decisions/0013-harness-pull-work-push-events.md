@@ -29,7 +29,9 @@ on disk.
    a verb for them, memory submissions ([`0015`](0015-harness-knowledge-write-back.md)). The
    harness writes the line; the drainer signs and publishes it. The signature decides the actor,
    never the body (0002).
-3. **Idempotent by construction.** The writer supplies a `line_id` derived from content plus
+3. **Idempotent by construction.** *(Hub 1.1 adds `agentco.outbox.derive_line_id`, the shared
+   derivation, and an `attempt_id` argument on `Outbox.push`; the paragraph below describes the
+   position when this record was written.)* The writer supplies a `line_id` derived from content plus
    attempt (not random), so a replay after a crash is a no-op on the hub. This is a rule on the
    writer. `Outbox.push` (`agentco/outbox.py`) takes an optional `line_id` and, when none is given,
    generates a random `ob_<uuid>` one, so a writer that calls `push()` without one gets a fresh

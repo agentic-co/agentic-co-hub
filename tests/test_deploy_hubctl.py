@@ -47,10 +47,54 @@ def pg_dsn(user: str, password: str, database: str) -> str:
     return f"postgresql://{user}:{password}@{PG_HOST}:5432/{database}"
 
 
+_HANDED_OUT: set[int] = set()
+
+
 def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+    """A port nothing is listening on, and one this process has not handed out before.
+
+    The probe socket is closed before the port is used, so the kernel is free to return the same
+    number to the next caller. These tests create several hubs and every hub records its port in
+    its `hub.env`, which `hubctl init` checks for clashes: a repeat is a refusal ("port N is already
+    taken by hub 'personal'") that has nothing to do with what the test is asserting. It failed
+    once in CI that way (test_init_refuses_a_reused_name_or_port_and_unasked_network_exposure,
+    asop-spec 0.6.1 contract job, passed on rerun), so a number is never given out twice.
+    """
+    for _ in range(100):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        if port not in _HANDED_OUT:
+            _HANDED_OUT.add(port)
+            return port
+    raise RuntimeError("the kernel kept returning ports this process had already used")
+
+
+def test_free_port_never_repeats_even_when_the_kernel_does(monkeypatch):
+    """The cause of the one CI flake in this module, made deterministic: a kernel that returns the
+    same port for consecutive probes must still yield distinct ports from `free_port`."""
+    real = socket.socket
+    offered = iter([48001, 48001, 48001, 48002])
+
+    class Probe:
+        def __init__(self):
+            self._real = real()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._real.close()
+
+        def bind(self, addr):
+            self._port = next(offered)
+
+        def getsockname(self):
+            return ("127.0.0.1", self._port)
+
+    monkeypatch.setattr(socket, "socket", Probe)
+    monkeypatch.setattr(sys.modules[__name__], "_HANDED_OUT", set())
+    assert [free_port(), free_port()] == [48001, 48002]
 
 
 def clean_env() -> dict:

@@ -85,7 +85,7 @@ from agentco.keys import NaturalKeyError
 # extra nothing — unlike `app`, which would drag FastAPI in (see above).
 from agentco.publish import Registry, RegistryError
 from agentco.refusals import classify
-from agentco.sop import DEFAULT_SOP_STORE, SOP_STORE_ENV_VAR, SopError, SopLibrary, resolve_sop_store
+from agentco.sop import DEFAULT_SOP_STORE, SOP_STORE_ENV_VAR, SopError, SopLibrary, asop_record, resolve_sop_store
 from agentco.stores import open_queue, open_sop_library, resolve_registry_db
 from agentco.work import (
     DEFAULT_LEASE_TTL_S,
@@ -328,7 +328,7 @@ class _LocalBackend:
 
     def sop_get(self, sop_id: str, version: Optional[int]) -> Optional[dict]:
         sop = self.library.get(sop_id, version=version)
-        return json.loads(sop.to_json()) if sop is not None else None
+        return asop_record(sop) if sop is not None else None
 
     # The two SOP writes record their key exactly as the HTTP handlers do — the
     # same table, verb name and `{"state", "sop"}` outcome — so a key replays
@@ -339,7 +339,7 @@ class _LocalBackend:
                    author: str, author_kind: str, idempotency_key=None) -> dict:
         def revise() -> dict:
             sop = self.library.revise(sop_id, title=title, author=author, author_kind=author_kind, **changes)
-            return {"state": "accepted", "sop": json.loads(sop.to_json())}
+            return {"state": "accepted", "sop": asop_record(sop)}
 
         return idempotency.once(self.conn, author, "sop_revise", idempotency.clean(idempotency_key), revise)["sop"]
 
@@ -347,7 +347,7 @@ class _LocalBackend:
                      idempotency_key=None) -> dict:
         def activate() -> dict:
             sop = self.library.activate(sop_id, version, author=author, author_kind=author_kind)
-            return {"state": "accepted", "sop": json.loads(sop.to_json())}
+            return {"state": "accepted", "sop": asop_record(sop)}
 
         return idempotency.once(self.conn, author, "sop_activate", idempotency.clean(idempotency_key), activate)["sop"]
 

@@ -904,6 +904,22 @@ _0018: tuple[str, ...] = (
 )
 
 
+# --------------------------------------------------------------------------- #
+# 0019 -- a provenance pointer on a procedure version (hub 1.1; ADR 0015 "What the
+# hub lacks today" item 3, harness scope item B5).
+#
+# One nullable TEXT column holding `{kind, ref}` as JSON, NULL when the revision
+# named none. Hub-owned rather than an `ASOP` field: the installed asop-spec does
+# not model it, so it is deliberately outside `ASOP_SCHEMA_COLUMNS` (which is
+# asserted against the contract) and listed in `HUB_ASOP_COLUMNS`. Additive and
+# nullable, so every existing row stays valid and a rollback leaves it unread.
+# --------------------------------------------------------------------------- #
+
+_0019: tuple[str, ...] = (
+    "ALTER TABLE asops ADD COLUMN provenance TEXT",
+)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "registry-core", _0001, pg_statements=_0001_pg),
     Migration(2, "durable-work-and-sops", _0002),
@@ -923,6 +939,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(16, "answer-nonces", _0016),
     Migration(17, "memory-spaces", _0017),
     Migration(18, "idempotency-keys", _0018),
+    Migration(19, "asop-provenance-pointer", _0019),
 )
 
 

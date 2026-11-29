@@ -75,12 +75,27 @@ from agentco.policy import RevisionPolicyError  # noqa: F401 - re-exported for t
 from agentco.refusals import classify
 from agentco.sop import (
     CHAIN_FIELDS,
+    PROVENANCE_KEY,
+    asop_record,
     SopError,
     SopLibrary,
     resolve_sop_store,
 )
 from asop.sop import ASOP_TEXT_FIELDS
-from agentco.stores import open_queue, open_sop_library, resolve_registry_db
+# The resolvers live in `agentco.stores` so the command line can use them without
+# importing this module (and so FastAPI): issue #114. Re-exported here because
+# `app.DB_ENV_VAR`, `app.resolve_operator` and the rest are existing public names.
+from agentco.stores import (  # noqa: F401
+    DB_ENV_VAR,
+    DEFAULT_DB,
+    DEFAULT_OPERATOR,
+    OPERATOR_ENV_VAR,
+    open_queue,
+    open_sop_library,
+    resolve_db_path,
+    resolve_operator,
+    resolve_registry_db,
+)
 from agentco.work import (
     DEFAULT_LEASE_TTL_S,
     CapabilityError,
@@ -170,8 +185,8 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
         "the gate's evidence, the ownership epoch, the verify attempt and the idempotency key"),
     ("POST", "/sops"): wire.strict(("title", *SOP_BODY_KEYS), "a procedure's gates and chaining",
                                    refused_by_name=_IDENTITY),
-    ("POST", "/sops/{sop_id}/revise"): wire.strict(("title", "idempotencyKey", *SOP_BODY_KEYS),
-                                                    "a procedure's gates, chaining and idempotency key",
+    ("POST", "/sops/{sop_id}/revise"): wire.strict(("title", "idempotencyKey", PROVENANCE_KEY, *SOP_BODY_KEYS),
+                                                    "a procedure's gates, chaining, provenance pointer and idempotency key",
                                                     refused_by_name=_IDENTITY),
     ("POST", "/sops/{sop_id}/activate"): wire.lenient(("version", "idempotencyKey"), refused_by_name=_IDENTITY),
     ("POST", "/sops/{sop_id}/retire"): wire.lenient(refused_by_name=_IDENTITY),
@@ -224,10 +239,6 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
         "/chains/{chain}/impact", "/approvals", "/metrics", "/divergence")},
 }
 
-DB_ENV_VAR = "AGENTCO_REGISTRY_DB"
-DEFAULT_DB = "registry.sqlite3"
-
-
 def _int(payload: dict, key: str, default: int) -> int:
     """Coerce one integer field, refusing rather than exploding (see `agentco/payload.py`).
 
@@ -242,35 +253,6 @@ def _int(payload: dict, key: str, default: int) -> int:
 def _work_refusal(exc: Exception) -> Refusal:
     """The one classification, shared with the MCP surface — see agentco/refusals.py."""
     return classify(exc)
-
-
-OPERATOR_ENV_VAR = "AGENTCO_REGISTRY_OPERATOR"
-# The identity excluded from the adoption gate's own publisher count —
-# whoever is building this. Configured, never inferred: guessing "whoever
-# has the most calls" would silently exclude the first real power user.
-DEFAULT_OPERATOR = "operator"
-
-
-def resolve_db_path(path: Optional[str] = None) -> str:
-    return resolve_registry_db(path, DB_ENV_VAR, DEFAULT_DB)
-
-
-def resolve_operator(operator: Optional[str] = None) -> str:
-    """Argument, then the environment, then the default — in ONE place.
-
-    The server resolved it and the CLI did not. `agentco gate1` passed
-    `args.operator` straight through, defaulting to `None`, while its own help
-    text promised `(default: $AGENTCO_REGISTRY_OPERATOR)`. The result was a
-    report that read the same and counted differently: on a registry with the
-    variable set, the HTTP report excluded the operator and the command-line
-    report credited him as one of the publishers his own gate is meant to
-    discount. Found on the live registry, where it turned a streak of 0 into a
-    longest-ever of 1.
-
-    Two resolutions of one setting is a class of bug, not an instance, so this
-    is the only one.
-    """
-    return operator or os.environ.get(OPERATOR_ENV_VAR) or DEFAULT_OPERATOR
 
 
 VIA_HEADER = "x-agentco-via"
@@ -1211,7 +1193,7 @@ def create_app(
                 )
             except (SopError, ValueError) as exc:
                 raise _work_refusal(exc) from exc
-            return {"state": "accepted", "sop": json.loads(sop.to_json())}
+            return {"state": "accepted", "sop": asop_record(sop)}
 
         return await _handle(request, "sop_create", work)
 
@@ -1222,6 +1204,8 @@ def create_app(
         def work(actor: str, payload: dict) -> dict:
             _reject_author_in_body(payload)
             body = {k: payload[k] for k in SOP_BODY_KEYS if k in payload}
+            if PROVENANCE_KEY in payload:
+                body[PROVENANCE_KEY] = payload[PROVENANCE_KEY]
 
             def revise() -> dict:
                 try:
@@ -1234,7 +1218,7 @@ def create_app(
                     )
                 except (SopError, ValueError) as exc:
                     raise _work_refusal(exc) from exc
-                return {"state": "accepted", "sop": json.loads(sop.to_json())}
+                return {"state": "accepted", "sop": asop_record(sop)}
 
             return idempotency.once(conn, actor, "sop_revise", idempotency.clean(pl.opt_str(payload, "idempotencyKey")), revise)
 
@@ -1257,7 +1241,7 @@ def create_app(
                     )
                 except (SopError, ValueError) as exc:
                     raise _work_refusal(exc) from exc
-                return {"state": "accepted", "sop": json.loads(sop.to_json())}
+                return {"state": "accepted", "sop": asop_record(sop)}
 
             return idempotency.once(conn, actor, "sop_activate", idempotency.clean(pl.opt_str(payload, "idempotencyKey")), activate)
 
@@ -1281,7 +1265,7 @@ def create_app(
                 )
             except (SopError, ValueError) as exc:
                 raise _work_refusal(exc) from exc
-            return {"state": "accepted", "sop": json.loads(asop.to_json())}
+            return {"state": "accepted", "sop": asop_record(asop)}
 
         return await _handle(request, "sop_retire", work)
 
@@ -1508,7 +1492,7 @@ def create_app(
         """Every SOP with an active version."""
 
         def work(actor: str, payload: dict) -> dict:
-            return {"state": "accepted", "sops": [json.loads(s.to_json()) for s in library.list_active()]}
+            return {"state": "accepted", "sops": [asop_record(s) for s in library.list_active()]}
 
         return await _handle(request, "sop_list", work)
 
@@ -1541,7 +1525,7 @@ def create_app(
             # pin it by. Absent on a contract older than 0.6.0, which has none.
             return {
                 "state": "accepted",
-                "sop": json.loads(sop.to_json()) if sop else None,
+                "sop": asop_record(sop) if sop else None,
                 **({"digest": chains.store_digest(sop)} if sop and chains.SUPPORTED else {}),
             }
 

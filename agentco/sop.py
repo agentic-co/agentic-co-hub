@@ -303,10 +303,71 @@ def upgrade_legacy(sop: SOP) -> ASOP:
     )
 
 
+# --------------------------------------------------------------------------- #
+# the provenance pointer (hub 1.1, ADR 0015 "What the hub lacks today" item 3)
+# --------------------------------------------------------------------------- #
+
+#: Where a procedure version came from, as `{kind, ref}` -- the same pointer a
+#: memory item carries (ADR 0006 section 3). Hub-owned: the installed asop-spec's
+#: `ASOP` does not model it, so it rides beside the record (an attribute on the
+#: object, a column on the table, one extra key on a JSONL line) and is added
+#: to the record's wire form by `asop_record`. When a spec release adds a field
+#: of this name the generated table in `agentco/field_provenance.py` will say
+#: so, and this hub-side copy should then be retired in its favour.
+PROVENANCE_KEY = "provenance"
+_PROVENANCE_MAX = {"kind": 64, "ref": 2048}
+
+
+def validate_provenance(value: Any) -> dict:
+    """`{kind, ref}`, both non-empty strings, nothing else -- or a ValueError."""
+    if not isinstance(value, dict) or set(value) != {"kind", "ref"}:
+        raise ValueError(
+            "'provenance' is exactly {kind, ref}: where this change came from, as a pointer "
+            "(for example {\"kind\": \"run\", \"ref\": \"run:w-0001\"}). It is a hard "
+            "field, not a comment (ADR 0006 section 3)."
+        )
+    out = {}
+    for key, limit in _PROVENANCE_MAX.items():
+        text = value[key]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"'provenance.{key}' is a non-empty string")
+        if len(text) > limit:
+            raise ValueError(f"'provenance.{key}' is over the {limit}-character limit")
+        out[key] = text.strip()
+    return out
+
+
+def provenance_of(asop) -> Optional[dict]:
+    """The pointer a version was written with, or None (carried by no revision)."""
+    return getattr(asop, PROVENANCE_KEY, None) or None
+
+
+def asop_record(asop) -> dict:
+    """The record's wire form: the contract's JSON, plus the hub-owned pointer.
+
+    Every route and tool that returns a procedure version goes through here, so
+    a stored pointer is readable on every transport and an absent one adds no key.
+    """
+    record = json.loads(asop.to_json())
+    prov = provenance_of(asop)
+    if prov:
+        record[PROVENANCE_KEY] = prov
+    return record
+
+
+def _stored_line(asop) -> bytes:
+    """One JSONL line. Byte-identical to `to_json()` when there is no pointer."""
+    prov = provenance_of(asop)
+    if not prov:
+        return asop.to_json().encode("utf-8")
+    return json.dumps({**json.loads(asop.to_json()), PROVENANCE_KEY: prov}, sort_keys=True).encode("utf-8")
+
+
 def read_record(line: str) -> ASOP:
     """One stored line as an ASOP, whichever generation wrote it."""
     raw = json.loads(line)
     if "asop_id" in raw:
+        stored_provenance = raw.pop(PROVENANCE_KEY, None)
         # `ASOP.from_json` drops keys its dataclass does not declare. A line a
         # newer contract wrote with an entry gate or a rework bound would read
         # back without it, and the next authoring call — which rewrites the
@@ -320,7 +381,10 @@ def read_record(line: str) -> ASOP:
                 f"ASOP {raw.get('asop_id')} v{raw.get('version')} carries "
                 f"{unmodelled}, which the installed asop-spec does not model."
             )
-        return ASOP.from_json(line)
+        asop = ASOP.from_json(line)
+        if stored_provenance:
+            setattr(asop, PROVENANCE_KEY, validate_provenance(stored_provenance))
+        return asop
     if "sop_id" in raw:
         return upgrade_legacy(SOP.from_json(line))
     raise SopContractError("a stored procedure names neither 'asop_id' nor 'sop_id'")
@@ -488,7 +552,7 @@ class SopLibrary:
         try:
             with os.fdopen(fd, "wb") as handle:
                 for asop in asops:
-                    handle.write(asop.to_json().encode("utf-8") + b"\n")
+                    handle.write(_stored_line(asop) + b"\n")
                 for line in quarantined:
                     handle.write(line + b"\n")
                 handle.flush()
@@ -591,9 +655,15 @@ class SopLibrary:
         *,
         author: Optional[str] = None,
         author_kind: Optional[str] = None,
+        provenance: Optional[dict] = None,
         **body,
     ) -> ASOP:
         """Write the NEXT version. The previous one is superseded, never edited.
+
+        `provenance` is the hub-owned `{kind, ref}` pointer to where this change
+        came from. It describes THIS version, so it is never carried forward: a
+        revision that names none records none. Validated before anything is read
+        or written, so a bad pointer leaves the store untouched.
 
         Unset fields carry forward from the version being revised — including
         the whole `steps` list, so a change to `purpose` does not silently
@@ -607,6 +677,7 @@ class SopLibrary:
         policy lives here and not in a handler.
         """
         reviser_kind = author_kind or policy.AGENT
+        pointer = validate_provenance(provenance) if provenance is not None else None
         with self._locked():
             all_asops = self._read_all()
             versions = [a for a in all_asops if a.asop_id == asop_id]
@@ -646,6 +717,8 @@ class SopLibrary:
                 author=author,
                 author_kind=reviser_kind,
             )
+            if pointer:
+                setattr(new, PROVENANCE_KEY, pointer)
             policy.check_asop_revision(
                 history=versions,
                 baseline=latest,

@@ -247,15 +247,23 @@ hub 1.1.
    planned immediately after it. The agent-runtime side, a mechanical pre-check before a line is
    written, is [ADR 0015](decisions/0015-harness-knowledge-write-back.md) §3 and lives in the
    sibling repo.
-3. **A provenance pointer on `sop_revise`** (ADR 0015, "What the hub lacks today", item 3). *Today:*
-   the route is strict and refuses a `provenance` key (`SOP_BODY_KEYS` in `agentco/app.py`), and a
-   stored version records `author` and `author_kind` only. It becomes a new accepted and stored
-   field. *Waits on:* a migration (the `asops` table in `agentco/migrations.py`), and the record
-   shape belongs to the spec.
+3. **A provenance pointer on `sop_revise`** (ADR 0015, "What the hub lacks today", item 3).
+   **Built, unreleased (hub 1.1).** `sop_revise` takes `provenance` as `{kind, ref}` over HTTP,
+   MCP and the outbox; it is stored per version in `asops.provenance` (migration 0019) on the JSONL,
+   SQLite and Postgres stores, returned on every read, and refused when malformed. *Remaining
+   caveat:* it is hub-owned. The installed `asop-spec` record does not model it, so the pointer is
+   not part of the record's digest and a hub's pointer does not travel with an exported record; the
+   spec owns the record shape, and a spec field of this name would supersede it
+   ([`wire.md`](wire.md#the-provenance-pointer-on-sop_revise)). The Postgres path is covered by the
+   `library` fixture only when `AGENTCO_TEST_PG` is set.
 4. **A shared line-id derivation for outbox writers** ([ADR 0013](decisions/0013-harness-pull-work-push-events.md)
-   §3). *Today:* `Outbox.push` accepts a caller-supplied `line_id` and otherwise generates a random
-   one. It keeps accepting one; the helper gives writers a single derivation from content plus
-   attempt. *Waits on:* nothing.
+   §3). **Built, unreleased (hub 1.1).** `agentco.outbox.derive_line_id(verb, payload, attempt_id)`
+   is the one derivation (`ob_` plus 16 hex digits of the sha256 of the canonical JSON of
+   `[verb, payload, attempt_id or ""]`), byte-compatible with the runtime's own. `Outbox.push` still
+   accepts a caller's `line_id`, derives one when given an `attempt_id`, and otherwise still falls
+   back to a random id (no replay protection), because making content-derived the default would
+   collapse two deliberate identical pushes into one. *Remaining:* the runtime has to import the
+   helper in place of its copy; nothing on the hub side enforces that.
 5. **A light, installable base package that carries the outbox drainer.** The runtime will depend
    on this package's base install and run its drainer once per cycle, so that signing and
    publishing exist in one place. *Today:* the base dependency list in `pyproject.toml` is
