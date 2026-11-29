@@ -76,7 +76,9 @@ Memory is experimental and off unless `AGENTCO_MEMORY=on`; every `/memory` route
    approval and category graduation are the residuals pipeline that `docs/memory.md` lists under
    "Not built yet". Decision 5 describes a hub half that does not exist, and the memory half must
    not ship until it does.
-3. **No provenance field on a procedure version.** 0006 §3 requires a provenance pointer on a
+3. **No provenance field on a procedure version.** *(Built for hub 1.1: `sop_revise` takes a
+   `{kind, ref}` `provenance`, stored per version; see `docs/wire.md`. The text below is the position
+   when this record was written.)* 0006 §3 requires a provenance pointer on a
    residual. `sop_revise` does not accept one: the body keys are `title`, `idempotencyKey` and the
    record's own fields (`SOP_BODY_KEYS`, `agentco/app.py`), the route is strict, and an unknown key
    such as `provenance` is refused `422 unknown_field`. The stored version records `author` and

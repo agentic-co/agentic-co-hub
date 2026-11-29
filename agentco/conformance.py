@@ -323,6 +323,12 @@ SCENARIOS: dict[str, dict] = {
             step("alice", "sop_revise", sop="@deploy",
                  changes={"steps": _with_lesson(DEPLOY_STEPS, 0, "ran the migration last")}),
             step("alice", "sop_activate", sop="@deploy", version=2),
+            # A provenance pointer (hub 1.1) is accepted on a revision, and a
+            # malformed one is refused, the same on every transport.
+            step("alice", "sop_revise", sop="@deploy",
+                 changes={"purpose": "ship it, from a run", "provenance": {"kind": "run", "ref": "run:w-0001"}}),
+            step("alice", "sop_revise", sop="@deploy",
+                 changes={"purpose": "ship it", "provenance": {"kind": "run"}}),
             step("carol", "sop_create", save="pay", title="pay the vendor", task_type="payment",
                  purpose="pay", roles=PAY_ROLES, steps=PAY_STEPS),
             step("carol", "sop_activate", sop="@pay", version=1),

@@ -16,7 +16,7 @@ on `POST /work` filed an **ungated** item with a 200.
 | `POST /snapshots`, `/sops/{id}/revise`, `/sops/{id}/activate` | the optional `idempotencyKey`: a retry from the same actor returns the recorded outcome |
 | `POST /work/{id}/attest`, `/adjudicate` | the gate's evidence, the ownership epoch, `verifyAttempt` (the item's `verify_failures`), the idempotency key, the adjudication |
 | `POST /scope-claims` | a claim's paths and lease, and its optional `idempotencyKey` |
-| `POST /sops`, `/sops/{id}/revise` | a procedure's gates and chaining fields |
+| `POST /sops`, `/sops/{id}/revise` | a procedure's gates and chaining fields; on `/revise` also the hub-owned `provenance` pointer (below) |
 | `POST /sops/{id}/run` | a run's blockers, chain pin, bindings |
 | `POST /chains/manifests`, `/chains/{chain}/adoptions` | a chain's pins, a person's adoption |
 | `POST /approvals` | a person's approval — an absent `subset` approves **every** subject |
@@ -156,6 +156,23 @@ and overlapping directories, judged as the forges and checkouts judge them, not 
 refusal states, and the `epoch` `POST /work/{id}/attest` takes are all in the ASOP 0.6.1 §7.2
 count: 0 for a run never transferred, +1 per transfer. An attest without `epoch` claims 0; an item outside a run is at epoch 0 and refuses any other value (`not_the_owner`). Records
 stored in this hub's earlier count (1 at filing) are rebased once at start (`docs/asop.md`).
+
+## The `provenance` pointer on `sop_revise`
+
+*Hub 1.1.* `POST /sops/{id}/revise` (and the `sop_revise` MCP tool and outbox line, through
+`changes`) accepts `provenance`: exactly `{"kind": "run", "ref": "run:w-0001"}`, two non-empty
+strings (`kind` up to 64 characters, `ref` up to 2048), the same pointer a memory item carries
+([ADR 0006](decisions/0006-hub-memory-design.md) section 3). It says where this change came from as
+data a reader can follow. It is stored with that version only and never carried forward, so a
+revision that names none records none, and it is returned as `provenance` on every response that
+returns the version (`sop_get`, `sop_revise`, `sop_activate`, `sop_retire`, the active list). A
+malformed pointer is a 4xx refusal and nothing is written. `POST /sops` still refuses the key: a first
+version has no earlier thing to have come from.
+
+It is **hub-owned, not an `asop-spec` field**: the installed record contract does not model it, so
+it is not in the generated field-provenance table below and the record's digest does not cover it.
+If a spec release adds a field of the same name, `tools/asop_fields.py watch` will report it as one
+the hub does not forward, and this copy should be retired in favour of the spec's.
 
 ## Who reads what on `GET /events`
 

@@ -86,3 +86,35 @@ def resolve_registry_db(
         or resolve_backend_db()
         or default
     )
+
+
+DB_ENV_VAR = "AGENTCO_REGISTRY_DB"
+DEFAULT_DB = "registry.sqlite3"
+
+OPERATOR_ENV_VAR = "AGENTCO_REGISTRY_OPERATOR"
+# The identity excluded from the adoption gate's own publisher count —
+# whoever is building this. Configured, never inferred: guessing "whoever
+# has the most calls" would silently exclude the first real power user.
+DEFAULT_OPERATOR = "operator"
+
+
+def resolve_db_path(path: Optional[str] = None) -> str:
+    return resolve_registry_db(path, DB_ENV_VAR, DEFAULT_DB)
+
+
+def resolve_operator(operator: Optional[str] = None) -> str:
+    """Argument, then the environment, then the default — in ONE place.
+
+    The server resolved it and the CLI did not. `agentco gate1` passed
+    `args.operator` straight through, defaulting to `None`, while its own help
+    text promised `(default: $AGENTCO_REGISTRY_OPERATOR)`. The result was a
+    report that read the same and counted differently: on a registry with the
+    variable set, the HTTP report excluded the operator and the command-line
+    report credited him as one of the publishers his own gate is meant to
+    discount. Found on the live registry, where it turned a streak of 0 into a
+    longest-ever of 1.
+
+    Two resolutions of one setting is a class of bug, not an instance, so this
+    is the only one.
+    """
+    return operator or os.environ.get(OPERATOR_ENV_VAR) or DEFAULT_OPERATOR

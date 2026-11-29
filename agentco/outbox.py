@@ -54,6 +54,7 @@ one verb whose far end is optional: a hub without `AGENTCO_MEMORY=on` answers it
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -158,6 +159,26 @@ DRAIN_BUSY = "drain_in_progress"
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def derive_line_id(verb: str, payload: dict, attempt_id: Optional[str] = None) -> str:
+    """The one derivation of an outbox `line_id` from content plus attempt (ADR 0013 section 3).
+
+    `ob_` plus the first 16 hex digits of the sha256 of the canonical JSON of
+    `[verb, payload, attempt_id or ""]` (sorted keys, compact separators). Never
+    random: a writer that replays after a crash derives the same id, so the
+    replay is a no-op on the writer's side and, because the id is the hub's
+    idempotency key, free on the hub's. Two writers deriving from the same
+    content must agree byte for byte, which is why the function lives here and
+    the sibling runtime imports it rather than keeping its own copy.
+
+    `attempt_id` separates a deliberate second statement of identical content
+    (a retry the writer means to count) from a replay of the first. The payload
+    is part of the identity, so a payload carrying `expected_version` makes the
+    same report against a newer version a different line.
+    """
+    canon = json.dumps([verb, payload, attempt_id or ""], sort_keys=True, separators=(",", ":"))
+    return "ob_" + hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
 
 
 def resolve_node_dir(path: Optional[str] = None) -> Path:
@@ -414,15 +435,25 @@ class Outbox:
         *,
         agent_label: Optional[str] = None,
         line_id: Optional[str] = None,
+        attempt_id: Optional[str] = None,
     ) -> dict:
         """Append one line. Validated here, so a bad push fails at the pusher.
+
+        The id is, in order: the caller's `line_id`; else `derive_line_id(verb,
+        payload, attempt_id)` when an `attempt_id` is given, which is how a
+        writer gets replay protection without keeping its own derivation; else a
+        fresh random one (no replay protection, and the default for a caller that
+        names neither).
 
         Returns the line as written, including its `line_id`, which is what a
         caller correlates against a receipt.
         """
         record = validate_line(
             {
-                "line_id": line_id or f"ob_{uuid.uuid4().hex[:16]}",
+                "line_id": line_id or (
+                    derive_line_id(verb, payload, attempt_id) if attempt_id is not None
+                    else f"ob_{uuid.uuid4().hex[:16]}"
+                ),
                 "at": _now_iso(),
                 "verb": verb,
                 "payload": payload,

@@ -20,20 +20,24 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from agentco import ado, app as app_module, routing
+from agentco import ado, routing
 from agentco import db, divergence, hook, inject, leases, metrics
 from agentco.publish import Registry
 from agentco.sop import SopLibrary, resolve_sop_store
-from agentco.stores import open_queue, open_sop_library
+from agentco.stores import open_queue, open_sop_library, resolve_db_path, resolve_operator
 from agentco.work import Queue, resolve_work_store
 
 
 def _conn(args):
-    return db.connect(app_module.resolve_db_path(args.db))
+    return db.connect(resolve_db_path(args.db))
 
 
 def cmd_serve(args) -> int:
+    # Imported here, not at the top: the server needs the `server` extra (FastAPI,
+    # uvicorn) and every other command, `--help` included, must run without it (#114).
     import uvicorn
+
+    from agentco import app as app_module
 
     application = app_module.create_app(db_path=args.db, operator=args.operator)
     # Loopback by default. Binding 0.0.0.0 on a service holding a company's
@@ -190,9 +194,9 @@ def cmd_prune(args) -> int:
 
     from agentco import db, metrics
 
-    # `app_module.resolve_db_path`, as `_conn` uses: it is not in agentco.stores,
+    # `resolve_db_path`, as `_conn` uses: it is not in agentco.stores,
     # and importing it from there made every `agentco prune` an ImportError.
-    conn = db.connect(app_module.resolve_db_path(args.db))
+    conn = db.connect(resolve_db_path(args.db))
     before = datetime.now(timezone.utc) - timedelta(days=args.days)
 
     kept = conn.execute(
@@ -230,7 +234,7 @@ def cmd_prune_events(args) -> int:
 
     from agentco import db, events
 
-    conn = db.connect(app_module.resolve_db_path(args.db))
+    conn = db.connect(resolve_db_path(args.db))
     before = (datetime.now(timezone.utc) - timedelta(days=args.days)).isoformat()
     report = events.prune(conn, before=before, dry_run=not args.apply)
     print(f"retention window: {args.days} days (events before {before[:10]})")
@@ -358,7 +362,7 @@ def cmd_hook_uninstall(args) -> int:
 
 def cmd_gate1(args) -> int:
     conn = _conn(args)
-    status = metrics.gate1_status(conn, operator=app_module.resolve_operator(args.operator))
+    status = metrics.gate1_status(conn, operator=resolve_operator(args.operator))
     if args.json:
         print(json.dumps(status, indent=2))
         return 0 if status["met"] else 1
@@ -381,7 +385,7 @@ def cmd_gate1(args) -> int:
 def cmd_metrics(args) -> int:
     conn = _conn(args)
     report = {
-        "gate1": metrics.gate1_status(conn, operator=app_module.resolve_operator(args.operator)),
+        "gate1": metrics.gate1_status(conn, operator=resolve_operator(args.operator)),
         "latency": metrics.verb_latency(conn),
         "timeToFirstEvent": metrics.time_to_first_event(conn),
         "conflictPrecision": metrics.conflict_precision(conn),
@@ -735,7 +739,7 @@ def cmd_human_key(args) -> int:
     from agentco.memory import resolve_hub_id
 
     conn = _conn(args)
-    by = app_module.resolve_operator(getattr(args, "by", None))
+    by = resolve_operator(getattr(args, "by", None))
     try:
         if args.action == "enrol":
             with open(args.public_key, "rb") as handle:

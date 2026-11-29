@@ -25,6 +25,21 @@ Nothing here is in 1.0.0, which is frozen. This section holds what is planned fo
   outbox sets to the line id, so a replayed line writes one item. The item is written directly: the
   ADR 0006 section 3 review pipeline is not built. The verb is outside the conformance scenarios.
 
+- **A provenance pointer on `sop_revise` (arrives in 1.1).** The revise route, the MCP tool and the
+  outbox line accept `provenance` as `{kind, ref}`; it is stored with that version only (migration
+  0019, `asops.provenance`, nullable) on the JSONL, SQLite and Postgres stores and returned on every
+  read. A malformed pointer is refused and nothing is written. It is hub-owned: the installed
+  `asop-spec` record does not model it. See [`docs/wire.md`](docs/wire.md#the-provenance-pointer-on-sop_revise).
+- **`agentco.outbox.derive_line_id` (arrives in 1.1).** The one derivation of an outbox `line_id`
+  from verb, payload and attempt, so the runtime can stop keeping its own. `Outbox.push` takes an
+  optional `attempt_id` and derives the id from it; without one it behaves as before.
+
+### Fixed
+
+- **`agentco --help` works without the `server` extra (#114).** `agentco.cli` no longer imports
+  FastAPI at load; only `agentco serve` does. The registry and operator resolvers moved to
+  `agentco.stores` (still importable from `agentco.app`).
+
 ## [Unreleased] — to be 1.0.0
 
 ### Breaking changes for existing clients and operators

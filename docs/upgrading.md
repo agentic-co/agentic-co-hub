@@ -61,12 +61,13 @@ of the new build; most rows have none.
 | 0016 | `answer-nonces` | Table `answer_nonces` for signed answers: one row per key and nonce. | None. |
 | 0017 | `memory-spaces` | `memory_items.space`, default empty (the root). | None. |
 | 0018 | `idempotency-keys` | Table `idempotency_keys`, one row per actor, verb and key, newest 500 kept per verb. | None. |
+| 0019 | `asop-provenance-pointer` | `asops.provenance`, a nullable TEXT column holding a version's `{kind, ref}` pointer as JSON. Hub 1.1. | None: additive and nullable, every existing row reads back with no pointer. |
 
 Properties that hold for the whole list, and are tested: each migration runs once and is recorded
 (`tests/test_sqlstore.py`); a second start applies nothing and restamps nothing; two processes opening
 one fresh file together both finish clean, on SQLite (`tests/test_sqlstore.py`) and on Postgres
 (`tests/test_review_r_postgres.py`, under an advisory lock); and a file at the oldest schema reaches
-18 with its rows intact (`tests/test_upgrade_path.py`, the proof for this page).
+19 with its rows intact (`tests/test_upgrade_path.py`, the proof for this page).
 
 **0009 in practice.** A v2 procedure carried no gate, and a v3 step must have one. The copy chooses the
 failing-closed reading: a `human` gate, verified by the version's recorded author (or `operator` when
