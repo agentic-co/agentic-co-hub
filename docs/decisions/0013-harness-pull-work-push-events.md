@@ -1,6 +1,6 @@
 # 0013 — The harness pulls work and pushes everything else through the outbox
 
-**Date:** 2026-11-13 · **Status:** PROPOSED · **Supersedes:** nothing; places the harness on two
+**Date:** 2026-11-13 · **Status:** PROPOSED; two of its three hub gaps are built (`memory_create` in the push set, `agentco.outbox.derive_line_id`), the stale-version refusal is not · **Supersedes:** nothing; places the harness on two
 rungs of [`0002`](0002-participation-ladder.md) at once (L1 publisher and L2 worker)
 
 > A decision with no revisit condition is doctrine. Every record here carries one.
@@ -29,7 +29,7 @@ on disk.
    a verb for them, memory submissions ([`0015`](0015-harness-knowledge-write-back.md)). The
    harness writes the line; the drainer signs and publishes it. The signature decides the actor,
    never the body (0002).
-3. **Idempotent by construction.** *(Hub 1.1 adds `agentco.outbox.derive_line_id`, the shared
+3. **Idempotent by construction.** *(Built, ships in 1.0.0: `agentco.outbox.derive_line_id`, the shared
    derivation, and an `attempt_id` argument on `Outbox.push`; the paragraph below describes the
    position when this record was written.)* The writer supplies a `line_id` derived from content plus
    attempt (not random), so a replay after a crash is a no-op on the hub. This is a rule on the
@@ -46,12 +46,12 @@ on disk.
 
 ## What the hub lacks today
 
-- **No memory verb.** `PUSH_VERBS` holds `claim_scope`, `release_scope`, `snapshot`,
+- **No memory verb.** *(Built since: `memory_create` is in `PUSH_VERBS`. The text below is the position when this record was written.)* `PUSH_VERBS` held `claim_scope`, `release_scope`, `snapshot`,
   `work_report`, `attest`, `adjudicate`, `sop_revise` and `sop_activate`; `PENDING_VERBS` is empty.
   A memory line is refused `verb must be one of [...]`. Until a verb is added to `PUSH_VERBS` and
   mapped in the publisher (`agentco/outbox.py`, the verb dispatch near `sop_revise`), memory
   cannot ride the outbox.
-- **No derived default `line_id`.** A helper that derives one from content and attempt is a change
+- **No derived default `line_id`.** *(Built since: `agentco.outbox.derive_line_id`; `Outbox.push` still falls back to a random id when given none.)* A helper that derives one from content and attempt is a change
   to `Outbox.push` or a harness-side function. It does not exist in the hub today.
 - **No conflict code on revise.** `sop_revise` creates the next version of the latest one and has
   no `expected_version`, so decision 4 has no hub-side stale-version refusal to rely on for

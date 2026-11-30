@@ -95,7 +95,7 @@ roster it cannot see.
   *function* of the old ones rather than a copy, and expressing that decision
   as nested `json_object()` in two SQL dialects would put the reasoning where
   nobody reads it.
-- The MCP surface is unchanged at twelve tools. v3 puts seven more verbs on
+- The MCP surface was unchanged at twelve tools when this was written (now fourteen, see 0004). v3 puts seven more verbs on
   the wire and the ceiling is full, which is a decision rather than an
   oversight — see [`0004-mcp-surface-under-asop-v3.md`](0004-mcp-surface-under-asop-v3.md).
 

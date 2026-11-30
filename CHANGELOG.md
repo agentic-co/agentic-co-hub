@@ -11,36 +11,32 @@ Upgrading, migration by migration, with the operator checklist and the rollback:
 [`docs/upgrading.md`](docs/upgrading.md). The `asop-spec` versions this release supports are stated
 once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 
-## [1.1] — planned, unreleased
+## [Unreleased] — to be 1.0.0 (release date set when the tag is cut)
 
-Nothing here is in 1.0.0, which is frozen. This section holds what is planned for the release after it.
+> **Gate 2 of [ADR 0011](docs/decisions/0011-v1-definition.md) is pending.** The signed-answer loop is
+> proven automatically, but the two-machine run of
+> [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
+> done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
-### Added
+### Upgrading from 0.1.0
 
-- **`memory_create` joins the outbox push set (arrives in 1.1).** A harness with no configuration can append a line
-  whose payload is the `POST /memory` body and have the drainer write the item under its own
-  credential. `provenance` is required on the line; an identity or an unknown key in the payload is
-  refused before anything is sent; the hub still decides labels, clearance and `memory_disabled`
-  (a settled refusal, not a retry). `POST /memory` now takes an optional `idempotencyKey`, which the
-  outbox sets to the line id, so a replayed line writes one item. The item is written directly: the
-  ADR 0006 section 3 review pipeline is not built. The verb is outside the conformance scenarios.
+Full procedure, operator checklist, client changes and rollback: [`docs/upgrading.md`](docs/upgrading.md).
+In short:
 
-- **A provenance pointer on `sop_revise` (arrives in 1.1).** The revise route, the MCP tool and the
-  outbox line accept `provenance` as `{kind, ref}`; it is stored with that version only (migration
-  0019, `asops.provenance`, nullable) on the JSONL, SQLite and Postgres stores and returned on every
-  read. A malformed pointer is refused and nothing is written. It is hub-owned: the installed
-  `asop-spec` record does not model it. See [`docs/wire.md`](docs/wire.md#the-provenance-pointer-on-sop_revise).
-- **`agentco.outbox.derive_line_id` (arrives in 1.1).** The one derivation of an outbox `line_id`
-  from verb, payload and attempt, so the runtime can stop keeping its own. `Outbox.push` takes an
-  optional `attempt_id` and derives the id from it; without one it behaves as before.
-
-### Fixed
-
-- **`agentco --help` works without the `server` extra (#114).** `agentco.cli` no longer imports
-  FastAPI at load; only `agentco serve` does. The registry and operator resolvers moved to
-  `agentco.stores` (still importable from `agentco.app`).
-
-## [Unreleased] — to be 1.0.0
+- **Nineteen schema migrations**, 0001 to 0019, applied automatically on first open, each in its own
+  transaction, none reversible (take a backup first). SQLite and Postgres; the JSONL default has no
+  migrations. The list: 0001 registry-core, 0002 durable-work-and-sops, 0003 events-agent-label,
+  0004 work-item-gates, 0005 calls-transport-and-label, 0006 sop-class-tags-authorship, 0007
+  sop-proposals, 0008 work-items-insertion-order (rewrites `work_items` under a lock on Postgres),
+  0009 asop-v3-records (copies every v2 SOP forward as a one-step ASOP with a human gate), 0010
+  calls-daily-rollup, 0011 asop-chaining-fields, 0012 chain-manifests-adoptions-approvals, 0013
+  memory-items, 0014 memory-usefulness-and-decay, 0015 human-keys, 0016 answer-nonces, 0017
+  memory-spaces, 0018 idempotency-keys, 0019 asop-provenance-pointer.
+- **Supported `asop-spec`: `>=0.4.0,<1`** (locked at 0.6.1; CI tests 0.4.0, 0.4.1, 0.5.0, 0.6.0 and
+  0.6.1). A release newer than the tested set is unsupported until the `contract` matrix includes it.
+- Before the first start, declare `ASOP_VERIFIERS` and `ASOP_HUMANS`, and update clients to sign the
+  query string (see the breaking changes below).
+- Do not point an older build at a migrated database; restore the backup instead.
 
 ### Breaking changes for existing clients and operators
 
@@ -113,6 +109,25 @@ about each one; the short form is here.
 
 ### Added
 
+- **`memory_create` joins the outbox push set.** A harness with no configuration can append a line
+  whose payload is the `POST /memory` body and have the drainer write the item under its own
+  credential. `provenance` is required on the line; an identity or an unknown key in the payload is
+  refused before anything is sent; the hub still decides labels, clearance and `memory_disabled`
+  (a settled refusal, not a retry). `POST /memory` takes an optional `idempotencyKey`, which the
+  outbox sets to the line id, so a replayed line writes one item. The item is written directly: the
+  ADR 0006 section 3 review pipeline is not built. Experimental with the rest of `/memory`; outside
+  the conformance scenarios (#98).
+- **A provenance pointer on `sop_revise`.** The revise route, the MCP tool and the outbox line accept
+  `provenance` as `{kind, ref}`; it is stored with that version only (migration 0019,
+  `asops.provenance`, nullable) on the JSONL, SQLite and Postgres stores and returned on every read.
+  A malformed pointer is refused and nothing is written. It is hub-owned: the installed `asop-spec`
+  record does not model it. See [`docs/wire.md`](docs/wire.md#the-provenance-pointer-on-sop_revise)
+  (#115).
+- **`agentco.outbox.derive_line_id`**, the one derivation of an outbox `line_id` from verb, payload
+  and attempt. `Outbox.push` takes an optional `attempt_id` and derives the id from it; without one it
+  behaves as before (#115).
+- **An `agentco` console script** (`agentco = "agentco.cli:main"`), the same entry point as
+  `python -m agentco` (#113).
 - **ASOP v3 records and `asop-spec` 0.4 to 0.6.1.** A procedure is a versioned sequence of steps with
   a gate on each step; chaining fields (`outcomes`, `outputs`, `handoffs`, `on_escalate`, `requires`,
   `entry_gates`, `rework`) are stored, and a record that uses a field the installed contract cannot
@@ -179,6 +194,9 @@ about each one; the short form is here.
 
 ### Fixed
 
+- **`agentco --help` works without the `server` extra.** `agentco.cli` no longer imports FastAPI at
+  load; only `agentco serve` does. The registry and operator resolvers moved to `agentco.stores`
+  (still importable from `agentco.app`) (#114).
 - `POST /sops` and revise dropped every ASOP chaining field (#33); a snapshot's `ttl_days` and the
   events tool's `kind` filter were dropped by the remote MCP relay (#37, #38).
 - `on_timeout: proceed_on_default` failed the step instead of taking the default (#34); a run refused

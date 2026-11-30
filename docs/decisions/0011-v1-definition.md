@@ -1,6 +1,6 @@
 # 0011 — What version 1 is: five gates, and the six decisions taken with them
 
-**Date:** 2026-11-09 · **Status:** ACCEPTED (mabidoli, 2026-11-09); gates 1 and 3 passed, 2, 4 and 5 open · **Relates to:**
+**Date:** 2026-11-09 · **Status:** ACCEPTED (mabidoli, 2026-11-09). Gates 1 and 3 passed. **Gate 2 PENDING:** the loop is built and proven automatically (`tests/test_gate2_loop.py`, `tests/network/test_rig_signed_answer.py`), but the two-machine signed-answer run of [`../runbooks/first-signed-answer-loop.md`](../runbooks/first-signed-answer-loop.md) has not been done, and it is not claimed as passed. Gate 4 swept 2026-11-30 (roadmap, ADR banners, README checked against the code). Gate 5 prepared 2026-11-30 (changelog, upgrade notes, release workflow) and open until a tag exists · **Relates to:**
 [`0004-mcp-surface-under-asop-v3.md`](0004-mcp-surface-under-asop-v3.md),
 [`0006-hub-memory-design.md`](0006-hub-memory-design.md),
 [`0008-control-loop-personal-and-company-hubs.md`](0008-control-loop-personal-and-company-hubs.md),

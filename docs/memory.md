@@ -53,7 +53,7 @@ This hub's id is `AGENTCO_HUB_ID` (default `local`).
 
 | Route | Who |
 |---|---|
-| `POST /memory` `{label, layer, title, body, provenance, kind?, tags?, applies_to?, idempotencyKey?}` (`idempotencyKey` arrives in 1.1) | any actor cleared for the label |
+| `POST /memory` `{label, layer, title, body, provenance, kind?, tags?, applies_to?, idempotencyKey?}` (`idempotencyKey` is optional) | any actor cleared for the label |
 | `GET /memory?layer=&kind=&retired=1` | returns only what the caller is cleared for |
 | `GET /memory/{id}`, `GET /memory/{id}/history` | same; an item you are not cleared for answers exactly like one that does not exist (`memory_unknown`, 404) |
 | `POST /memory/{id}/revise` `{fields…, expected_version?}` | cleared actor; authoritative items only (`replica_read_only` otherwise) |
@@ -190,14 +190,15 @@ its clearance (`{"kofi": {"secret": "...", "clearance": {"acme": "internal"}, "s
   turning spaces on changes no reader's view until an actor is given a space.
 - **Replicas** from another hub land at the root, because another hub's paths mean nothing here.
 
-## Built: the outbox verb `memory_create` (arrives in 1.1)
+## Built: the outbox verb `memory_create`
 
-This verb is planned for hub 1.1 and is not part of 1.0.
+This verb is on `main` and ships in 1.0.0 (it was first planned for 1.1 and merged early; it is additive, and it is
+experimental like the rest of `/memory`).
 
 A harness with no AgentCo configuration can push a memory item by appending a `memory_create`
 line to its outbox ([`outbox.md`](outbox.md#memory_create)). The payload is the `POST /memory`
 body, the drainer's signature is the author, and the hub applies the same label, clearance and
-`memory_disabled` rules it applies over HTTP. The optional `idempotencyKey` on `POST /memory` (the outbox sends its line id, so a replayed line writes one item) also arrives in 1.1.
+`memory_disabled` rules it applies over HTTP. The optional `idempotencyKey` on `POST /memory` (the outbox sends its line id, so a replayed line writes one item) is part of the same change.
 
 This writes an item **directly, at a label the signing credential is cleared for**. The review
 pipeline of ADR 0006 section 3 (blind validator, aggregate check, batch approval) is still not
@@ -206,7 +207,7 @@ put an item at it, through the outbox exactly as through HTTP.
 
 **One intake.** The drainer publishes through the same signed `POST /memory` route, and the hub
 has no separate code path for the outbox verb: it writes memory only through what `POST /memory`
-goes through. The planned review step for memory intake (ADR 0006 section 3, roadmap "Version 1.1")
+goes through. The planned review step for memory intake (ADR 0006 section 3, roadmap "Version 1.1", not built)
 therefore has two entry paths to cover, the HTTP route and the outbox verb, and covers both by
 sitting on that one intake. Nothing on the hub side may write memory for the outbox verb around it.
 
@@ -217,6 +218,6 @@ sitting on that one intake. Nothing on the hub side may write memory for the out
 
 The review pipeline of ADR 0006 section 3 (blind validator, aggregate check, batch approval);
 admission by surprise (a capture-time novelty check);
-the residuals pipeline (M4), planned for 1.1 as one intake that covers both the HTTP route and the
+the residuals pipeline (M4), planned for 1.1 (not built) as one intake that covers both the HTTP route and the
 outbox verb (see the roadmap's "Version 1.1" section); MCP tools, CLI, capture and the lesson → ASOP hand-off (M5); the
 memory channel between hubs (ADR 0007).

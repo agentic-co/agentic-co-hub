@@ -238,7 +238,7 @@ In order of cost. Each can show the design is wrong.
 - **Approval queues grow** (proposed facts, promotions). Batch approval and graduation exist to keep
   them readable; if approvals start arriving faster than a person could read them, that is the
   revisit condition below.
-- **The MCP surface stays at twelve tools.** New verbs ship on HTTP first; any MCP exposure is a
+- **The MCP surface stays at its ceiling.** (Twelve when this was written; fourteen since [`0004`](0004-mcp-surface-under-asop-v3.md) option C, and none of them is a memory tool.) New verbs ship on HTTP first; any MCP exposure is a
   decision under 0004's budget.
 
 ## Order of build
