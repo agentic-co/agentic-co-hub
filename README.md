@@ -140,11 +140,14 @@ how your harness works changes.
 
 ## Status
 
-**Early, and usable. Pre-release:** the package version is `0.1.0` (`pyproject.toml`, classifier
-`Development Status :: 3 - Alpha`) and no release has been tagged. What counts as version 1 is
+**Early, and usable. Pre-release:** the package version is still `0.1.0` (`pyproject.toml`, classifier
+`Development Status :: 3 - Alpha`) and no release has been tagged; the bump to `1.0.0` is part of the
+release commit ([`docs/releasing.md`](docs/releasing.md)). What counts as version 1 is
 written down in [`docs/decisions/0011-v1-definition.md`](docs/decisions/0011-v1-definition.md): five
-gates, of which "correct" and "contract settled" have passed, and "the loop closes", "docs match
-code" and "released" have not. The coordination primitives are implemented and tested: scope
+gates. "Correct" and "contract settled" have passed, "docs match code" was swept for the release
+preparation, "released" is prepared (changelog, [upgrade notes](docs/upgrading.md), release workflow)
+but not done, and "the loop closes" is **pending**: it is proven automatically, and the two-machine
+run by hand has not been done. The coordination primitives are implemented and tested: scope
 claims with conflict detection, snapshot pointers with divergence delivered at a cadence
 boundary, a resumable change feed, a work queue with a fenced lease protocol proven across
 twelve real processes, versioned ASOPs, an MCP surface, and both injection tiers. On top
@@ -173,7 +176,7 @@ versus planned, and [`docs/known-issues.md`](docs/known-issues.md) for what is b
   three; the Postgres run needs a database and is its own CI job.
 - **Experimental, outside the 1.0 promise:** shared memory (off unless `AGENTCO_MEMORY=on`) and
   everything under `/memory`.
-- **Built, proven automatically, not yet run across two machines:** people's signed answers to human
+- **Built, proven automatically, not yet run across two machines (gate 2 pending):** people's signed answers to human
   gates ([`docs/envelope.md`](docs/envelope.md)), with the person's side as `agentco partition`. Version 1
   gate 2 stays open until [the runbook](docs/runbooks/first-signed-answer-loop.md) has been run on two hosts.
 - **Not built:** federation beyond one upstream digest, OIDC, a UI for views. See the roadmap.

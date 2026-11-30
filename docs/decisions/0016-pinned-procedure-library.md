@@ -1,6 +1,6 @@
 # 0016 — Procedures are pinned by digest, and a run may finish on the version it started
 
-**Date:** 2026-11-13 · **Status:** PROPOSED · **Supersedes:** nothing; extends the procedure
+**Date:** 2026-11-13 · **Status:** PROPOSED; not built (the hub serves a read-time `digest` on `GET /sops/{id}` for chains, which is not the stored, run-pinned digest decided here) · **Supersedes:** nothing; extends the procedure
 library's versioning ([`0003`](0003-asop-v3-adoption.md)) on both the hub and the harness
 
 > A decision with no revisit condition is doctrine. Every record here carries one.

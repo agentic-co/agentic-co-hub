@@ -1,6 +1,6 @@
 # 0014 — Deterministic checks are a versioned library beside the spec, not runtime code
 
-**Date:** 2026-11-13 · **Status:** PROPOSED, **cross-repo** (changes what the `asop-spec` package
+**Date:** 2026-11-13 · **Status:** PROPOSED, not built, **cross-repo** (changes what the `asop-spec` package
 family publishes; needs agreement in the spec repo before either product adopts it) ·
 **Supersedes:** nothing
 

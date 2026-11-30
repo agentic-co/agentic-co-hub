@@ -1,6 +1,6 @@
 # 0015 — Harness knowledge write-back: lessons and proposals leave only through the 0006 clean room
 
-**Date:** 2026-11-13 · **Status:** PROPOSED · **Supersedes:** nothing; implements the harness side
+**Date:** 2026-11-13 · **Status:** PROPOSED; hub gaps 1 (the outbox memory verb) and 3 (provenance on `sop_revise`) are built, gaps 2 (no review path) and 4 (no stale-version refusal) are not · **Supersedes:** nothing; implements the harness side
 of [`0006`](0006-hub-memory-design.md) §3 (residuals authority). Procedure changes travel as
 `sop_revise` (`POST /sops/{id}/revise`); memory reads use `/memory/search`; the memory write path
 is a gap (see "What the hub lacks today"). Uses [`0009`](0009-ontological-memory.md) spaces
@@ -67,7 +67,7 @@ direct writes.
 Memory is experimental and off unless `AGENTCO_MEMORY=on`; every `/memory` route answers
 `404 memory_disabled` otherwise (`docs/memory.md`).
 
-1. **No memory verb in the outbox.** `PUSH_VERBS` has none (`agentco/outbox.py`), and the MCP
+1. **No memory verb in the outbox.** *(Built since: `memory_create` is in `PUSH_VERBS`, written directly because gap 2 stands. The text below is the position when this record was written.)* `PUSH_VERBS` has none (`agentco/outbox.py`), and the MCP
    server has no memory tool; the CLI has no `memory submit`. Until the outbox has a memory verb,
    only the procedure half of this record is buildable.
 2. **No residuals path on the hub.** `POST /memory` writes an authoritative item directly, at a
@@ -76,7 +76,7 @@ Memory is experimental and off unless `AGENTCO_MEMORY=on`; every `/memory` route
    approval and category graduation are the residuals pipeline that `docs/memory.md` lists under
    "Not built yet". Decision 5 describes a hub half that does not exist, and the memory half must
    not ship until it does.
-3. **No provenance field on a procedure version.** *(Built for hub 1.1: `sop_revise` takes a
+3. **No provenance field on a procedure version.** *(Built, ships in 1.0.0 (migration 0019): `sop_revise` takes a
    `{kind, ref}` `provenance`, stored per version; see `docs/wire.md`. The text below is the position
    when this record was written.)* 0006 §3 requires a provenance pointer on a
    residual. `sop_revise` does not accept one: the body keys are `title`, `idempotencyKey` and the

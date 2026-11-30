@@ -67,7 +67,7 @@ the old heartbeat file worth keeping.
 The plane sees every actor: each event carries its actor, each HTTP call is
 recorded with its actor (refusals and empty pulls included), each lease names its
 holder. That traffic is a harness's heartbeat; the plane does not ask for a
-second one, and a dedicated heartbeat verb would spend the thirteenth MCP tool on
+second one, and a dedicated heartbeat verb would spend one of the fourteen MCP tools on
 information it already has.
 
 What the traffic lacks is *expectation*. Declare it per actor:

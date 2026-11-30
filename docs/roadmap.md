@@ -2,10 +2,21 @@
 
 > Honest about what exists. Nothing below is marked done because it was designed.
 
-**Version 1.** The package is still pre-release (`0.1.0`, no tag). [ADR 0011](decisions/0011-v1-definition.md)
-defines version 1 as five gates. As of 2026-11-13: **gate 1 (correct) has passed; gate 3 (contract settled)
-has passed; gate 2 (the loop closes) is open (proven automatically; the two-machine runbook has not been run) and gate 5 (released) has not; gate 4 (docs match code) is this
-page, the ADR banners and the README being checked against the code and its tests.**
+**Version 1.** The package is still pre-release (`pyproject.toml` says `0.1.0`, no tag; the version
+bump is part of the release commit, [`releasing.md`](releasing.md)). [ADR 0011](decisions/0011-v1-definition.md)
+defines version 1 as five gates. As of 2026-11-30: **gate 1 (correct) has passed; gate 3 (contract settled)
+has passed; gate 4 (docs match code) was swept for the release-prep change, which this page, the ADR
+banners and the README record; gate 5 (released) is prepared (changelog, upgrade notes, release workflow)
+and not done, because nothing is tagged; gate 2 (the loop closes) is open: the loop is proven
+automatically, and the two-machine run of the [runbook](runbooks/first-signed-answer-loop.md) has not been done.**
+Gate 2 is pending and is not claimed anywhere as passed.
+
+**What `main` carries beyond the 2026-11-13 freeze.** Three items first planned for 1.1 were merged
+afterwards: the `memory_create` outbox verb with `idempotencyKey` on `POST /memory` (#98), the
+`agentco` console script (#113), and a provenance pointer on `sop_revise` (migration 0019), the shared
+outbox `line_id` derivation and the lazy CLI import (#115). All three are additive (a nullable column,
+a new optional field, a new verb). A tag cut from `main` contains them, so they are listed below as
+built and in the 1.0.0 changelog; `/memory` stays experimental and outside the wire promise either way.
 
 Status words in the table below: **built** (code and a test that exercises it), **built, experimental**
 (built, and outside the 1.0 promise), **partly built** (the note says which part), **not built**.
@@ -64,9 +75,11 @@ in exactly the place it should have, the connectors.
 | Usage metering across harnesses | ✅ | ⏳ | **Not built in this repository** (built in the implementation this was extracted from). Unreported is `null`, never `0` |
 | Health checks with consequence classes | ✅ | ✅ | `agentco pulse` — exit code is the worst class (ok / attention / fatal), never a count; dry-run by default, `--apply` runs the sweeps nobody was running (expired leases, park clocks, quarantine) and records a `PulseObserved` heartbeat — see [`docs/pulse.md`](pulse.md) |
 | MCP surface | ✅ | ✅ | 14 tools of a stated 14, inside a published 14,000-byte schema budget (13,497 measured; `tests/test_mcp_server.py`, and `agentco conform` prints it). [ADR 0004](decisions/0004-mcp-surface-under-asop-v3.md) option C, accepted 2026-11-09: `sop_run` and `adjudicate` joined the twelve; the five operator verbs stay on HTTP. Every mutating tool takes an idempotency key, and a refusal carries its code as structured content |
+| `agentco` console script | 🆕 | ✅ | `[project.scripts] agentco = "agentco.cli:main"`, the same entry point as `python -m agentco`; `agentco --help` imports no FastAPI, so it works without the `server` extra |
+| Provenance pointer on `sop_revise` | 🆕 | ✅ | `{kind, ref}` accepted over HTTP, MCP and the outbox, stored per version in `asops.provenance` (migration 0019, nullable) on JSONL, SQLite and Postgres, returned on every read, refused when malformed (`tests/test_sop_provenance.py`). Hub-owned: the installed `asop-spec` record does not model it, so it is not in the record's digest: [`docs/wire.md`](wire.md#the-provenance-pointer-on-sop_revise) |
 | Tier-1 context injection (shared repo file) | ✅ | ✅ | Byte-level splice, CRLF-safe, idempotent |
 | Session-hook injection (tier 3) | ✅ | ✅ | Fail-open per dependency; byte-identical uninstall |
-| Outbox + drainer + receipts (L1) | 🆕 | ✅ | `.agentco/outbox.jsonl` plus `agentco drain`; appending a line needs no package on the writer's side. The tier-1 splice carries the instructions, the tier-3 session block carries the receipts — see [`docs/outbox.md`](outbox.md) |
+| Outbox + drainer + receipts (L1) | 🆕 | ✅ | `.agentco/outbox.jsonl` plus `agentco drain`; appending a line needs no package on the writer's side. Nine push verbs (`claim_scope`, `release_scope`, `snapshot`, `work_report`, `attest`, `adjudicate`, `sop_revise`, `sop_activate`, `memory_create`; `work_create` stays out on purpose); `agentco.outbox.derive_line_id` is the one derivation of a line id from verb, payload and attempt (`tests/test_outbox_line_id.py`). The tier-1 splice carries the instructions, the tier-3 session block carries the receipts — see [`docs/outbox.md`](outbox.md) |
 | Gates + attestation (`verify` payload, `awaiting_verify` / `verify_failed`) | 🆕 | ✅ | Validated at the write boundary; neither status releases `blocked_by` — proven across processes by a real poller; the plane stores the claim and never runs the check |
 | Judged/human verifiers (L3) — routing, park clocks, quarantine digest | 🆕 | ✅ | **The registry fails closed** (ADR 0011, decision 2): a `verify` counts only from a route in `ASOP_VERIFIERS` (legacy `AGENTCO_VERIFIERS`) or a declared human (`ASOP_HUMANS`); with neither declared, an attestation is `403 unauthenticated` and the gate waits for its park clock. A clock-only gate with no registry is still supported. A human gate names who answers it; a default is never a verdict (`tests/test_v1_verifier_fail_closed.py`) |
 | Revision policy | 🆕 | ✅ | Per STEP since v3. A protected-tagged step must be gated `human` at authoring — refused by the record for the default tags, and plane-side for any a registry adds, since the contract cannot enforce a set it was never told. Protected tags freeze a step against agents ABSOLUTELY — an agent may not revise or activate a procedure containing one, deletion included, because changing what runs around a `money` step changes what that step does; class ratchets toward human only (role kind or gate kind), and removing a human step is the same demotion by deletion; on a FIRST activation the ratchet is absolute too, since baseline and target are the same version and every differential check would be vacuous; no undoing a human. A fourth rule, `human_only`, covers `retire` and `promote`. HTTP 403 `revision_policy:<rule>`, proven by mutation |
@@ -225,30 +238,32 @@ Two registries, both following the same shape:
   the reaper's in-lock liveness re-check and `assigned_agent` enforcement are
   single-process tested only (see below).
 
-### Version 1.1 — planned, not built
+### Version 1.1 — mostly planned, not built
 
-Owner decision (2026-11-13): version 1.0 is scoped and frozen, and nothing is added to it. These
-items are planned for 1.1, after the v1.0.0 tag, in dependency order. None changes a version 1 gate.
+Owner decision (2026-11-13): version 1.0 is scoped and frozen. These items were planned for 1.1, after
+the v1.0.0 tag, in dependency order. None changes a version 1 gate. Items 1, 3 and 4 were then merged
+to `main` before the tag (see the note under **Version 1**), so a tag cut from `main` ships them; items
+2 and 5 to 7 are not built.
 Items 5-7 were added on 2026-11-14 from the boundary sync with the runtime, whose own 1.0 requires
 hub 1.1.
 
-1. **A memory write verb in the push outbox.** *Today:* `PUSH_VERBS` in `agentco/outbox.py` has no
-   memory verb, so memory is written over HTTP only (`POST /memory`, off unless `AGENTCO_MEMORY=on`,
-   with a hard `provenance`). The verb is built and in review on a branch (`memory_create`, with an optional `idempotencyKey` on
-   `POST /memory`); it is held until after the tag and is not in 1.0. `/memory` stays experimental, off
-   by default, and outside the 1.0 wire promise. *Waits on:* the tag. Until item 2 exists it writes an item directly, at a label the signing
+1. **A memory write verb in the push outbox.** *Before it:* `PUSH_VERBS` in `agentco/outbox.py` had no
+   memory verb, so memory was written over HTTP only (`POST /memory`, off unless `AGENTCO_MEMORY=on`,
+   with a hard `provenance`). **Built, on `main` (#98):** the `memory_create` verb, with an optional `idempotencyKey` on
+   `POST /memory`. `/memory` stays experimental, off
+   by default, and outside the 1.0 wire promise. Until item 2 exists it writes an item directly, at a label the signing
    credential is cleared for.
 2. **The memory review step** (ADR 0006 §3 residuals path, slice M4: owner categories, never-leave
    list, mechanical checker, blind validator, per-owner aggregate check, batch approval), built as
    **one intake on the hub** that both entry paths go through: the HTTP route and the outbox verb.
    The drainer publishes through the same signed HTTP client (`registry_publisher` in
    `agentco/outbox.py`, `Registry` in `agentco/publish.py`), so one review point covers both and
-   neither can bypass it. *Today:* nothing holds a proposed item for review. *Waits on:* item 1;
-   planned immediately after it. The agent-runtime side, a mechanical pre-check before a line is
+   neither can bypass it. *Today:* nothing holds a proposed item for review. *Waits on:* nothing now that item 1 is built;
+   planned for 1.1. The agent-runtime side, a mechanical pre-check before a line is
    written, is [ADR 0015](decisions/0015-harness-knowledge-write-back.md) §3 and lives in the
    sibling repo.
 3. **A provenance pointer on `sop_revise`** (ADR 0015, "What the hub lacks today", item 3).
-   **Built, unreleased (hub 1.1).** `sop_revise` takes `provenance` as `{kind, ref}` over HTTP,
+   **Built, on `main`.** `sop_revise` takes `provenance` as `{kind, ref}` over HTTP,
    MCP and the outbox; it is stored per version in `asops.provenance` (migration 0019) on the JSONL,
    SQLite and Postgres stores, returned on every read, and refused when malformed. *Remaining
    caveat:* it is hub-owned. The installed `asop-spec` record does not model it, so the pointer is
@@ -257,7 +272,7 @@ hub 1.1.
    ([`wire.md`](wire.md#the-provenance-pointer-on-sop_revise)). The Postgres path is covered by the
    `library` fixture only when `AGENTCO_TEST_PG` is set.
 4. **A shared line-id derivation for outbox writers** ([ADR 0013](decisions/0013-harness-pull-work-push-events.md)
-   §3). **Built, unreleased (hub 1.1).** `agentco.outbox.derive_line_id(verb, payload, attempt_id)`
+   §3). **Built, on `main`.** `agentco.outbox.derive_line_id(verb, payload, attempt_id)`
    is the one derivation (`ob_` plus 16 hex digits of the sha256 of the canonical JSON of
    `[verb, payload, attempt_id or ""]`), byte-compatible with the runtime's own. `Outbox.push` still
    accepts a caller's `line_id`, derives one when given an `attempt_id`, and otherwise still falls
@@ -446,7 +461,7 @@ built slices; the residuals path, the hand-off and the spot-check are not built)
 - The residuals path: owner categories, never-leave list, mechanical checker,
   blind validator, per-owner aggregate check, batch approval, reversible
   category graduation. Planned for 1.1 as one intake on the hub, see
-  [Version 1.1](#version-11--planned-not-built).
+  [Version 1.1](#version-11--mostly-planned-not-built).
 - The lesson-to-ASOP-revision hand-off through the existing improvement loop.
 - A primary-source spot-check of the research behind the design, before any
   parameter is claimed.
@@ -469,7 +484,7 @@ spec; cross-repo),
 and, later, clean-room memory residuals), and
 [`0016`](decisions/0016-pinned-procedure-library.md) (procedure versions pinned by digest). Each
 record has a "what the hub lacks today" section; the work that closes those gaps is planned in
-[Version 1.1](#version-11--planned-not-built).
+[Version 1.1](#version-11--mostly-planned-not-built).
 
 ### Borrowed candidates (from the 2026-08-31 OpenViking review)
 

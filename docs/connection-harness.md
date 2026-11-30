@@ -35,7 +35,7 @@ edge** — the parts that let a harness the plane has never met do more than rea
 | **Plan-vs-actual** — plan under the pin, review at completion | built (`work.plan_vs_actual`) | — |
 | **Revision proposals** — accumulated from adjudications, drafted through the policy | built (`SopLibrary.propose`, `agentco lessons`) | — |
 | **Lesson provenance** — the eval tells a loop-fed lesson from a hand-fed one | built (`SopLibrary.lesson_provenance`, `evals run --work-store`) | — |
-| **`sop_revise` / `sop_activate` on MCP** and in the outbox push set | built (P4.4, P4.5) — twelve of twelve tools; eight push verbs | L2 |
+| **`sop_revise` / `sop_activate` on MCP** and in the outbox push set | built (P4.4, P4.5) — tools eleven and twelve when written; the surface is now fourteen tools and nine push verbs | L2 |
 | Conformance suite — core vs. HTTP, MCP, outbox; `agentco conform --level` | built (`agentco/conformance.py`) | all |
 
 Nothing in the table is absent any more. **Shared learning, the headline claim,
@@ -212,7 +212,7 @@ systems — needs the rails before it needs the loop.
   key is reserved at create, so it cannot be forged into an item. Transports:
   `POST /work/{id}/adjudicate`; an `adjudication` rider on `attest` over HTTP,
   MCP and the outbox — which is how it reaches the primary surface without a
-  thirteenth tool; and the `adjudicate` outbox verb. Refusals write nothing;
+  thirteenth tool (when written; `adjudicate` has since become its own tool, ADR 0004); and the `adjudicate` outbox verb. Refusals write nothing;
   a rider the executor offers refuses the whole `attest` call, a rider on a
   deterministic gate is refused up front (attesting one makes you an executor),
   and a rider that names its adjudicator is refused rather than ignored. Every
@@ -252,7 +252,7 @@ systems — needs the rails before it needs the loop.
   instance pinned to v1 reads the same v1 after the pass. Proposals carry
   forward across versions until a reviser addresses or clears them.
 - **`sop_revise` and `sop_activate` on MCP** — built, tools eleven and twelve
-  of twelve, inside the byte budget. The write path for shared learning on the
+  of the twelve then registered (fourteen now), inside the byte budget. The write path for shared learning on the
   primary surface, behind the policy: the tool takes `changes` (SOP fields;
   `null` clears one) and the author is the process identity with the kind the
   operator declared in `AGENTCO_HUMANS`. In remote mode the proxy forwards

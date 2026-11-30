@@ -41,7 +41,8 @@ One pull request, titled `release: 1.0.0`, containing only these edits:
 | `uv.lock` | the `agentco` package entry's `version`; run `uv lock` rather than editing by hand |
 | `README.md` | the **Status** paragraph that says the package version is `0.1.0` and that no release has been tagged |
 | `docs/roadmap.md` | the opening **Version 1** paragraph ("still pre-release (`0.1.0`, no tag)") |
-| `docs/decisions/0011-v1-definition.md` | the status line: gate 5 passed |
+| `docs/decisions/0011-v1-definition.md` | the status line: gate 2 result from the runbook, gate 5 passed |
+| `README.md`, `docs/roadmap.md` | also the sentences that say gate 2 is pending |
 
 Also decide, as a maintainer, whether `Development Status :: 3 - Alpha` in `pyproject.toml` should
 change with this release. Nothing else in the code reads the version string: the hub reports its own
@@ -49,7 +50,7 @@ version from the installed package metadata (`agentco/wire.py`), so it follows `
 `docker-compose.yml` builds locally as `agentco:local` and does not change.
 
 **Move the changelog.** In `CHANGELOG.md`, rename `## [Unreleased] — to be 1.0.0` to
-`## [1.0.0] — YYYY-MM-DD` using the date you will tag, and put a new, empty `## [Unreleased]` above it.
+`## [1.0.0] — YYYY-MM-DD` using the date you will tag, delete the "Gate 2 is pending" note at the top of the section once the runbook result is recorded, and put a new, empty `## [Unreleased]` above it.
 Read the "Breaking changes" block once more against `main`; a line that was true when it was written
 may not be.
 

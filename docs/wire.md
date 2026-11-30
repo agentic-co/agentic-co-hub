@@ -159,7 +159,7 @@ stored in this hub's earlier count (1 at filing) are rebased once at start (`doc
 
 ## The `provenance` pointer on `sop_revise`
 
-*Hub 1.1.* `POST /sops/{id}/revise` (and the `sop_revise` MCP tool and outbox line, through
+*Ships in 1.0.0 (migration 0019).* `POST /sops/{id}/revise` (and the `sop_revise` MCP tool and outbox line, through
 `changes`) accepts `provenance`: exactly `{"kind": "run", "ref": "run:w-0001"}`, two non-empty
 strings (`kind` up to 64 characters, `ref` up to 2048), the same pointer a memory item carries
 ([ADR 0006](decisions/0006-hub-memory-design.md) section 3). It says where this change came from as

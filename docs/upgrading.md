@@ -7,7 +7,7 @@ page is what to do about it.
 
 Two things are true of every upgrade here and are worth reading before the checklist:
 
-- **There is one migration list and it only moves forward.** Eighteen numbered schema migrations
+- **There is one migration list and it only moves forward.** Nineteen numbered schema migrations
   (`agentco/migrations.py`), applied automatically the first time a build opens a database, each in
   its own transaction. None has a down step. The way back is the backup you take first.
 - **Nothing refuses to open a newer file with an older build.** The ledger records what was applied,
@@ -35,7 +35,7 @@ adopting it. Treat a release outside the tested set as unsupported.
 ## What is migrated: every schema migration
 
 Applied in order by `migrations.apply`, which every opener calls (`agentco serve`, the CLI, the MCP
-server, the hook, the pulse). **All eighteen are automatic on start**, with no flag and no separate
+server, the hook, the pulse). **All nineteen are automatic on start**, with no flag and no separate
 command, on both SQLite and Postgres. A migration that fails rolls back and the open fails loudly;
 the ledger table `schema_migrations(version, name, applied_at)` records what landed and is never
 restamped. **None is reversible.** "Operator action" is only what is needed before the first start
@@ -61,7 +61,7 @@ of the new build; most rows have none.
 | 0016 | `answer-nonces` | Table `answer_nonces` for signed answers: one row per key and nonce. | None. |
 | 0017 | `memory-spaces` | `memory_items.space`, default empty (the root). | None. |
 | 0018 | `idempotency-keys` | Table `idempotency_keys`, one row per actor, verb and key, newest 500 kept per verb. | None. |
-| 0019 | `asop-provenance-pointer` | `asops.provenance`, a nullable TEXT column holding a version's `{kind, ref}` pointer as JSON. Hub 1.1. | None: additive and nullable, every existing row reads back with no pointer. |
+| 0019 | `asop-provenance-pointer` | `asops.provenance`, a nullable TEXT column holding a version's `{kind, ref}` pointer as JSON. | None: additive and nullable, every existing row reads back with no pointer. |
 
 Properties that hold for the whole list, and are tested: each migration runs once and is recorded
 (`tests/test_sqlstore.py`); a second start applies nothing and restamps nothing; two processes opening
@@ -151,9 +151,9 @@ Do these in order.
 
 ## Verify after the upgrade
 
-1. **The schema is at 18.** SQLite: `sqlite3 registry.sqlite3 "SELECT max(version) FROM
+1. **The schema is at 19.** SQLite: `sqlite3 registry.sqlite3 "SELECT max(version) FROM
    schema_migrations"`. Postgres: `psql "$AGENTCO_DB" -c "SELECT max(version) FROM schema_migrations"`.
-   Expect `18`, and 18 rows.
+   Expect `19`, and 19 rows.
 2. **The hub is closed to strangers.** `GET /events` with no credentials must answer `401`. A `200`
    means the key table loaded open. The image's own healthcheck asserts exactly this.
 3. **Conformance.** `agentco conform --level L2` (`python3 -m agentco conform --level L2`). It runs

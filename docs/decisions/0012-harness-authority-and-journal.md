@@ -1,6 +1,6 @@
 # 0012 — Who owns a bead: the harness is authoritative only for its own work
 
-**Date:** 2026-11-13 · **Status:** PROPOSED · **Supersedes:** nothing; adopts the "Connected" section
+**Date:** 2026-11-13 · **Status:** PROPOSED; the hub needs no change for it · **Supersedes:** nothing; adopts the "Connected" section
 of the harness's draft `EMBEDDED_RUNTIME_PLAN.md` as a decision, and applies
 [`0008`](0008-control-loop-personal-and-company-hubs.md) §1 (one partition per company) to the harness
 

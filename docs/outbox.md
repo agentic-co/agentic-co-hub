@@ -97,7 +97,7 @@ revision policy, unless the operator declared that machine human — and nothing
 activates unless a separate `sop_activate` line says so and the policy agrees.
 ### `memory_create`
 
-> Arrives in 1.1, with the optional `idempotencyKey` on `POST /memory` it relies on; neither is part of 1.0.
+> Ships in 1.0.0, with the optional `idempotencyKey` on `POST /memory` it relies on. The `/memory` surface is experimental and outside the 1.0 wire promise.
 
 Writes one shared-memory item. It is the `memory_create` operation of `POST /memory`, verbatim:
 the payload **is** that route's body, camelCase and snake_case exactly as the wire has them, and

@@ -76,7 +76,7 @@ fsync the directory after creating a file; the outbox quarantine keeps the
 last 200 rows, not all of them; `settle` discards torn tails without
 quarantining them.
 
-- **`memory_create` idempotency window (planned for 1.1).** **Accepted residue.** The
+- **`memory_create` idempotency window.** **Accepted residue.** The
   `idempotencyKey` on `POST /memory` is recorded right after the item is written, not in the same
   transaction, because the memory store may be a different store from the registry that holds the
   key. A crash between the two, or two concurrent sends of one key, can write the item twice. This
@@ -129,7 +129,7 @@ conformance README in the same week.
 
 ## Open: planned for 1.1
 
-Version 1.0 is frozen, so this is recorded with a failing test and not fixed.
+Version 1.0 was frozen when this was found, so it is recorded with a strict `xfail` test of the property that should hold (`tests/test_deploy_hubctl.py`) and is **accepted for 1.0**: it is an operator-tooling gap with a stated workaround, not a defect that loses work, reports wrong, or crosses parties.
 
 | # | Finding | Workaround |
 |---|---|---|
