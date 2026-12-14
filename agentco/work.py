@@ -200,6 +200,9 @@ class WorkStatus(str, Enum):
 
 TERMINAL = (WorkStatus.DONE, WorkStatus.FAILED)
 
+#: What an assignee may answer an item filed for them with (`Queue.settle`).
+SETTLE_OUTCOMES = ("done", "declined", "snoozed")
+
 # Outcomes already recorded. Reporting over any of these would replace a
 # recorded outcome with a later opinion of it — and for the two verify states
 # specifically, it would also let a worker walk its own item out of a failed
@@ -432,6 +435,8 @@ FILED_BY_KEY = "filed_by"
 
 RESERVED_METADATA_KEYS = frozenset({
     FILED_BY_KEY,
+    # Written only by `Queue.settle`: who answered an item and when.
+    "resolved_by", "resolved_at",
     "verifies", "claims", "lease_report", "verify_parked_at", "verify_resolution",
     "verify_history", "verify_escalated", "verify_quarantined", "verify_retry",
     "verify_verdict", "natural_key_conflict",
@@ -3232,6 +3237,88 @@ class Queue:
                     "leased_by": None, "lease_expires_at": None}
 
         return self._mutate(item_id, close)
+
+    def settle(
+        self,
+        item_id: str,
+        outcome: str,
+        *,
+        by: str,
+        assignee: str,
+        result: Optional[str] = None,
+        until: Optional[str] = None,
+    ) -> Optional[WorkItem]:
+        """The assignee's own answer to an item that is theirs: done, declined or snoozed.
+
+        For items nobody leases, which is every item filed for a person (ADR 0019).
+        `report_result` is the wrong verb for them: it needs a lease, and a person
+        never pulls. `assignee` is who the caller read the item as assigned to; it is
+        compared again here, under the lock, so a reassignment between the read and
+        the write is refused instead of overwritten.
+
+          * `done` lands DONE. The same outcome again is a no-op, so a retry after a
+            lost response is safe. A gated item is refused: this would be a second way
+            to DONE past its gate, the shape `retire` also refuses.
+          * `declined` returns the item to the pool, unassigned and PENDING, and keeps
+            who declined and why in `metadata.declined`.
+          * `snoozed` records `metadata.snoozed_until` and changes nothing else.
+
+        Anything under a live lease is refused: somebody is working it.
+        """
+        if outcome not in SETTLE_OUTCOMES:
+            raise Refusal(
+                code="unknown_outcome",
+                message=f"{outcome!r} is not an outcome an assignee may settle with",
+                remediation=f"Use one of {', '.join(SETTLE_OUTCOMES)}.",
+                http_status=400,
+            )
+        if outcome == "snoozed" and _parse(until) is None:
+            raise Refusal(
+                code="snooze_needs_a_time",
+                message="a snooze names the time it ends, as an ISO-8601 timestamp",
+                remediation="Send `until`, e.g. 2030-01-01T09:00:00+00:00.",
+                http_status=400,
+            )
+
+        def answer(item: WorkItem) -> dict:
+            if item.assigned_agent != assignee:
+                raise Refusal(
+                    code="not_the_assignee",
+                    message=f"{item_id} is no longer assigned to {assignee!r}",
+                    remediation="Read the item again; it was reassigned while you were answering.",
+                    http_status=409,
+                )
+            if outcome == "done" and item.status == WorkStatus.DONE:
+                return {}
+            if item.status in SETTLED:
+                raise LeaseError(f"refusing to settle {item_id}: it is already {item.status.value}.")
+            if item.lease_active_at(_now()):
+                raise LeaseError(
+                    f"refusing to settle {item_id}: {item.leased_by!r} holds it until "
+                    f"{item.lease_expires_at}. A live lease is somebody working it."
+                )
+            stamp = _iso(_now())
+            metadata = dict(item.metadata or {})
+            if outcome == "done":
+                if item.is_gated:
+                    raise Refusal(
+                        code="gate_pinned",
+                        message=f"refusing to settle {item_id} as done: it carries a "
+                                f"{(item.verify or {}).get('kind')!r} gate.",
+                        remediation="Answer the gate (`attest`) instead; an item whose check never ran must not read as done.",
+                        http_status=409,
+                    )
+                metadata.update({"resolved_by": by, "resolved_at": stamp})
+                return {"status": WorkStatus.DONE, "result": result, "metadata": metadata,
+                        "leased_by": None, "lease_expires_at": None}
+            if outcome == "declined":
+                metadata["declined"] = [*list(metadata.get("declined") or []),
+                                        {"by": by, "at": stamp, "reason": result or ""}]
+                return {"status": WorkStatus.PENDING, "assigned_agent": None, "metadata": metadata}
+            metadata["snoozed_until"] = until
+            return {"metadata": metadata}
+
+        return self._mutate(item_id, answer)
 
     def resolve_by_default(
         self,

@@ -60,8 +60,11 @@ would only reject later, at a point where the caller has no chance to react.
 PUSH_VERBS = ("claim_scope", "release_scope", "snapshot", "work_report", "attest", "adjudicate", "sop_revise", "sop_activate", "memory_create")
 ```
 
-**Any tool may push. No tool may file.** `work_create` is not in the push
-set, and that absence is the rule, not an oversight. The four verbs above are
+**Any tool may push. No tool may file through the outbox.** `work_create` is not in the push
+set, and that absence is the rule, not an oversight. (A runtime with a signed
+credential may file directly with `POST /work`, on its own hub, under the limits of
+[ADR 0019](decisions/0019-runtimes-file-work-and-umbrellas-send-decisions-down.md); that is a
+different path from this deferred, fire-and-forget one.) The four verbs above are
 statements an agent makes about work it is already doing — claiming a scope
 it is about to touch, releasing one, recording a pointer, reporting an
 attempt's outcome. Filing work into somebody else's queue is different in

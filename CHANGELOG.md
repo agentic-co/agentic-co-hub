@@ -18,6 +18,13 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: runtimes file work, assignees settle it, umbrellas send decisions down
+
+[ADR 0019](docs/decisions/0019-runtimes-file-work-and-umbrellas-send-decisions-down.md). `POST /work/{id}/resolve`
+lets the assignee's party answer an item filed for them (`done`, `declined`, `snoozed`) without a lease.
+`agentco umbrella file <member> "title" --kind decision --as <viewer>` files a decision or task on a member hub,
+signed with the credential that member issued. The rule for who may file `POST /work` is now written down and tested.
+
 ### Added: install and upgrade without a clone
 
 `hubctl` now ships in the package (`agentco/hubctl.py`, console script `hubctl`; `tools/deploy/hubctl` is a

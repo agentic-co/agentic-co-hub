@@ -309,6 +309,19 @@ class Registry:
             )
         return self._call("POST", "/work", {"title": title, **fields})
 
+    def work_resolve(self, item_id: str, outcome: str, *, result: Optional[str] = None,
+                     until: Optional[str] = None) -> dict:
+        """Answer an item filed for you: `done`, `declined` or `snoozed` (with `until`).
+
+        Authorised by the signature alone: the signer's party must own the item's
+        assignee (ADR 0019). Not a lease verb."""
+        body: dict[str, Any] = {"outcome": outcome}
+        if result is not None:
+            body["result"] = result
+        if until is not None:
+            body["until"] = until
+        return self._call("POST", f"/work/{item_id}/resolve", body)
+
     def work_pull(self, capabilities: Optional[list[str]] = None, ttl_seconds: Optional[int] = None) -> dict:
         """Claim the next item this actor can run.
 
