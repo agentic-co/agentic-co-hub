@@ -8,6 +8,8 @@ per-owner clearance) and
 
 > A decision with no revisit condition is doctrine. Every record here carries one.
 
+> **Amended by [`0018`](0018-ritual-view.md):** `GET /views/ritual?since=` is a sibling view; `/views/me` is still parameterless.
+
 **Built:** step 1 of §6 (`GET /views/me`). Everything else here is a decision about shape.
 
 ## Context

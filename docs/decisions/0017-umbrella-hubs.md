@@ -7,6 +7,8 @@ generalizes the topology tables of [`0008`](0008-control-loop-personal-and-compa
 
 > A decision with no revisit condition is doctrine. Every record here carries one.
 
+> **Extended by [`0018`](0018-ritual-view.md):** the umbrella also reads each member's `GET /views/ritual` (`GET /views/umbrella/ritual`, `agentco umbrella ritual`).
+
 ## Context
 
 The earlier records describe three kinds of hub: a person's, a team's and a company's. 0008 says the

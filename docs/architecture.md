@@ -424,6 +424,20 @@ ends (the member issues the credential, the umbrella lists the member in `AGENTC
 with no declaration nothing flows. Step 1 reads one hop only. Decision record:
 [`0017`](decisions/0017-umbrella-hubs.md).
 
+### The ritual view
+
+A person who runs a recurring review across several organizations needs more than `/views/me`: what
+finished since the last review, what is open, and what is waiting on their choice. `GET /views/ritual?since=<ISO 8601>`
+returns that for the signer (open items as `/views/me`, items closed since `since`, items marked as
+decisions with a `summary` and `options` of `{label, pros, cons}` read from item metadata, and counts).
+It is a sibling route, `/views/me` still takes no parameters, and it carries titles and those two
+fields only, every string capped. `GET /views/umbrella/ritual` and `agentco umbrella ritual [--since ISO |
+--since-hours N] [--json | --markdown]` fan it out to every member with the same machinery as the
+umbrella read and render ONE markdown summary grouped by member (needs your decision, done since, open,
+counts). Each member's answer is rebuilt from a whitelist and no member's material is an input to another
+member's request, so members never see each other. Nothing is stored. Decision record:
+[`0018`](decisions/0018-ritual-view.md).
+
 ## Integration surface
 
 Two encodings over **one semantic core**: plain HTTP, and MCP for harnesses that speak it.
