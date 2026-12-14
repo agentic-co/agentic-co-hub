@@ -122,7 +122,7 @@ def _cfg(paths, labels, timeout=5):
 def test_one_failing_member_never_fails_the_read(paths):
     cfg = _cfg(paths, ["ok", "down", "denied", "garbage", "boom"])
 
-    def fetch(member, timeout):
+    def fetch(member, timeout, label=None):
         if member.label == "ok":
             return _view("ok")
         if member.label == "down":
@@ -145,7 +145,7 @@ def test_one_failing_member_never_fails_the_read(paths):
 def test_a_slow_member_times_out_and_the_rest_still_answer(paths):
     cfg = _cfg(paths, ["slow", "fast"], timeout=0.2)
 
-    def fetch(member, timeout):
+    def fetch(member, timeout, label=None):
         if member.label == "slow":
             time.sleep(3)
         return _view(member.label)
@@ -160,7 +160,7 @@ def test_a_slow_member_times_out_and_the_rest_still_answer(paths):
 def test_members_are_read_in_parallel(paths):
     cfg = _cfg(paths, ["a", "b", "c"], timeout=5)
 
-    def fetch(member, timeout):
+    def fetch(member, timeout, label=None):
         time.sleep(0.4)
         return _view(member.label)
 
@@ -174,7 +174,7 @@ def test_nothing_is_written_anywhere(paths, monkeypatch):
     cfg = _cfg(paths, ["a"])
     before = {p: p.stat().st_mtime_ns for p in paths.iterdir()}
     umbrella.view(cfg, umbrella={"hubId": "u", "label": "hub"}, own_lens={"mine": []},
-                  fetch=lambda m, t: _view(m.label))
+                  fetch=lambda m, t, label=None: _view(m.label))
     after = {p: p.stat().st_mtime_ns for p in paths.iterdir()}
     assert before == after
 
@@ -222,7 +222,7 @@ def test_a_declared_viewer_gets_self_and_members(client, paths, monkeypatch):
 
 def _bind_fetch(real):
     def patched(config, **kw):
-        kw["fetch"] = lambda m, t: _view(m.label)
+        kw["fetch"] = lambda m, t, label=None: _view(m.label)
         return real(config, **kw)
     return patched
 
@@ -262,3 +262,72 @@ def test_cli_text_rendering():
                     {"label": "bu-east", "status": "refused", "error": "401"}],
     })
     assert "member bu-west: ok" in text and "bu-west task" in text and "member bu-east: refused" in text
+
+
+# --- who asked (one member credential serves every viewer) -----------------
+
+
+def test_every_member_read_carries_the_viewer(paths):
+    cfg = umbrella.UmbrellaConfig(frozenset({"dana"}),
+                                  (umbrella.Member("a", "http://a.invalid", "u", "s"),
+                                   umbrella.Member("b", "http://b.invalid", "u", "s")), 5.0)
+    seen = []
+
+    def fetch(member, timeout, label=None):
+        seen.append(label)
+        return _view(member.label)
+
+    umbrella.fan_out(cfg, viewer="dana", fetch=fetch)
+    assert seen == ["umbrella/dana", "umbrella/dana"]
+    assert umbrella.viewer_label(None) is None
+    assert len(umbrella.viewer_label("x" * 200)) == auth.AGENT_LABEL_MAX
+
+
+def test_the_route_reads_members_as_the_signing_viewer(client, paths, monkeypatch):
+    monkeypatch.setenv(umbrella.MEMBERS_ENV_VAR,
+                       str(_members_file(paths, [_m("team-a")], viewers=("dana", "eli"))))
+    seen = []
+    real = umbrella.view
+
+    def patched(config, **kw):
+        kw["fetch"] = lambda m, t, label=None: (seen.append(label), _view(m.label))[1]
+        return real(config, **kw)
+
+    monkeypatch.setattr(umbrella, "view", patched)
+    assert call(client, "eli").status_code == 200
+    assert seen == ["umbrella/eli"]
+
+
+def test_the_client_sends_the_label_header(monkeypatch):
+    import urllib.request
+    from agentco.publish import Registry
+    captured = {}
+
+    class _Resp:
+        status = 200
+        def read(self): return b'{"state": "accepted"}'
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_urlopen(request, timeout=None):
+        captured.update({k.lower(): v for k, v in request.header_items()})
+        return _Resp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    Registry("u", "s", "http://m.invalid", agent_label="umbrella/dana")._call("GET", "/views/me")
+    assert captured["x-agentco-agent-label"] == "umbrella/dana"
+    captured.clear()
+    Registry("u", "s", "http://m.invalid")._call("GET", "/views/me")
+    assert "x-agentco-agent-label" not in captured
+
+
+def test_a_member_records_who_the_umbrella_read_for(client, paths):
+    import sqlite3
+    ts = str(int(time.time()))
+    headers = {"X-AgentCo-Actor": "dana", "X-AgentCo-Timestamp": ts,
+               "X-AgentCo-Signature": auth.sign(SECRETS["dana"], "GET", "/views/me", ts, b""),
+               "X-AgentCo-Agent-Label": "umbrella/eli"}
+    assert client.get("/views/me", headers=headers).status_code == 200
+    rows = sqlite3.connect(paths / "api.sqlite3").execute(
+        "SELECT actor, agent_label FROM calls WHERE verb = 'view_me'").fetchall()
+    assert rows == [("dana", "umbrella/eli")]

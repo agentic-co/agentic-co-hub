@@ -55,8 +55,8 @@ operators choose. The personal/company split of 0008 and the person/team/company
 
 ### 2. The content rule: an umbrella shows member content as a live lens, and stores none
 
-An umbrella reads each member's `GET /views/me`, **signed with a credential the member issued for that
-viewer**, renders it with its source label and its age, and drops it. This is 0010 §3's drill-in, applied
+An umbrella reads each member's `GET /views/me`, **signed with a credential the member issued to the
+umbrella**, renders it with its source label and its age, and drops it. This is 0010 §3's drill-in, applied
 to any umbrella instead of only to the personal hub.
 
 - **No content at rest on the umbrella.** Nothing from a member is written to a file, a table, a cache or
@@ -71,10 +71,17 @@ to any umbrella instead of only to the personal hub.
 - **Pushed notices are the stored path.** Where an umbrella needs member content to persist (a digest, a
   promoted item, an answer), it comes through the declared channel of 0005/0007, already filtered by the
   member's clearance. That is publication, a different act from this read, and it is a later step (§6).
+- **One member credential serves every viewer, and each read names who asked.** A member issues one
+  credential to the umbrella, not one per viewer, so every listed viewer sees the same picture from that
+  member. Each forwarded read carries `X-AgentCo-Agent-Label: umbrella/<viewer>`, which the member records
+  beside the signing actor in its call log, so the member can see which viewer a read was for. The label is
+  self-reported, like every agent label: the member trusts it exactly as far as it trusts the umbrella that
+  holds its credential. Per-viewer credentials, or a signed on-behalf-of claim, are the stricter forms, and
+  they wait until a deployment has viewers with different rights at the same member.
 
 ### 3. Membership is declared on both ends, and fails closed
 
-- **The member** declares it by issuing a credential for the umbrella's viewer. Issuing it is the consent.
+- **The member** declares it by issuing a credential to the umbrella. Issuing it is the consent.
   Revoking it ends the membership on that side at the next request, with no coordination.
 - **The umbrella** declares it by listing the member (label, URL, the actor to sign as, and the secret by
   reference to a file with mode 0600) in a members file named by `AGENTCO_UMBRELLA_MEMBERS`. The same file

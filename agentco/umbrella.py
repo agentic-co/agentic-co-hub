@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from agentco.auth import AGENT_LABEL_MAX
 from agentco.publish import Registry, RegistryError
 
 MEMBERS_ENV_VAR = "AGENTCO_UMBRELLA_MEMBERS"
@@ -131,13 +132,30 @@ def load_config(path: Optional[str | Path] = None) -> Optional[UmbrellaConfig]:
     return UmbrellaConfig(frozenset(viewers), tuple(members), float(timeout))
 
 
-Fetch = Callable[[Member, float], dict]
+Fetch = Callable[[Member, float, Optional[str]], dict]
+
+#: Prefix of the label an umbrella sends with each member read.
+VIEWER_LABEL_PREFIX = "umbrella/"
 
 
-def _fetch_live(member: Member, timeout: float) -> dict:
+def viewer_label(viewer: Optional[str]) -> Optional[str]:
+    """The label a member records for a read made on `viewer`'s behalf.
+
+    One credential per member serves every viewer, so without this the member's
+    call log would say only "the umbrella read me". The label names who asked.
+    It is self-reported, as every agent label is: the member can trust it as far
+    as it trusts the umbrella that holds its credential, and no further.
+    """
+    if not viewer:
+        return None
+    return (VIEWER_LABEL_PREFIX + viewer)[:AGENT_LABEL_MAX]
+
+
+def _fetch_live(member: Member, timeout: float, label: Optional[str] = None) -> dict:
     # `timeout` bounds each socket operation, not the whole call; `fan_out`
     # bounds the whole call separately.
-    registry = Registry(member.actor, member.secret, member.url, timeout=max(1, int(timeout + 0.999)))
+    registry = Registry(member.actor, member.secret, member.url,
+                        timeout=max(1, int(timeout + 0.999)), agent_label=label)
     return registry._call("GET", "/views/me")
 
 
@@ -145,10 +163,11 @@ def _short(exc: BaseException) -> str:
     return str(exc)[:300]
 
 
-def _read_one(member: Member, fetch: Fetch, timeout: float, now: Callable[[], datetime]) -> dict:
+def _read_one(member: Member, fetch: Fetch, timeout: float, now: Callable[[], datetime],
+              label: Optional[str] = None) -> dict:
     row: dict = {"label": member.label}
     try:
-        body = fetch(member, timeout)
+        body = fetch(member, timeout, label)
     except RegistryError as exc:
         refused = exc.status in (401, 403)
         row.update(status="refused" if refused else "unreachable", error=_short(exc))
@@ -172,6 +191,7 @@ def _read_one(member: Member, fetch: Fetch, timeout: float, now: Callable[[], da
 def fan_out(
     config: UmbrellaConfig,
     *,
+    viewer: Optional[str] = None,
     fetch: Fetch = _fetch_live,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> list[dict]:
@@ -186,7 +206,8 @@ def fan_out(
     pool = ThreadPoolExecutor(max_workers=min(len(config.members), 16), thread_name_prefix="umbrella")
     started = time.monotonic()
     deadline = config.timeout + 1.0
-    futures = [pool.submit(_read_one, m, fetch, config.timeout, now) for m in config.members]
+    label = viewer_label(viewer)
+    futures = [pool.submit(_read_one, m, fetch, config.timeout, now, label) for m in config.members]
     rows: list[dict] = []
     try:
         for member, future in zip(config.members, futures):
@@ -209,6 +230,7 @@ def view(
     *,
     umbrella: dict,
     own_lens: dict,
+    viewer: Optional[str] = None,
     fetch: Fetch = _fetch_live,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> dict:
@@ -216,5 +238,5 @@ def view(
     return {
         "umbrella": umbrella,
         "self": own_lens,
-        "members": fan_out(config, fetch=fetch, now=now),
+        "members": fan_out(config, viewer=viewer, fetch=fetch, now=now),
     }

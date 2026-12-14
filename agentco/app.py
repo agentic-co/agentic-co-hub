@@ -845,6 +845,7 @@ def create_app(
             body = await run_in_threadpool(
                 umbrella.view, config,
                 umbrella={"hubId": app.state.hub_uid, "label": queue.hub_id}, own_lens=own,
+                viewer=actor,
             )
             return {"state": "accepted", **body}
 
