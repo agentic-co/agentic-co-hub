@@ -73,6 +73,29 @@ def _private_file(path: Path, what: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _secret_from(text: str, label: str, actor: str) -> str:
+    """The secret in a member's secret file: the bare secret, or the credential
+    JSON `hubctl add-actor` prints (`{"hub", "actor", "secret"}`), so the file the
+    member handed over can be used as it is. A credential minted for a different
+    actor is refused rather than sent under the wrong name."""
+    text = text.strip()
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise UmbrellaConfigError(f"secret file of member {label!r} is not valid JSON") from exc
+        if not isinstance(data, dict) or not isinstance(data.get("secret"), str):
+            raise UmbrellaConfigError(f"secret file of member {label!r} has no \"secret\"")
+        named = data.get("actor")
+        if named is not None and named != actor:
+            raise UmbrellaConfigError(
+                f"secret file of member {label!r} is a credential for {named!r}, not {actor!r}")
+        text = data["secret"].strip()
+    if not text:
+        raise UmbrellaConfigError(f"secret file of member {label!r} is empty")
+    return text
+
+
 def load_config(path: Optional[str | Path] = None) -> Optional[UmbrellaConfig]:
     """The umbrella's declaration, or None when this hub declares none.
 
@@ -125,9 +148,7 @@ def load_config(path: Optional[str | Path] = None) -> Optional[UmbrellaConfig]:
         secret_path = Path(secret_file)
         if not secret_path.is_absolute():
             secret_path = p.parent / secret_path
-        secret = _private_file(secret_path, f"secret file of member {label!r}").strip()
-        if not secret:
-            raise UmbrellaConfigError(f"secret file of member {label!r} is empty")
+        secret = _secret_from(_private_file(secret_path, f"secret file of member {label!r}"), label, actor)
         members.append(Member(label, url, actor, secret))
     return UmbrellaConfig(frozenset(viewers), tuple(members), float(timeout))
 
