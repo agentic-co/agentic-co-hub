@@ -1,4 +1,4 @@
-"""tools/deploy/hubctl: several separate hubs, walled from each other.
+"""agentco/hubctl.py: several separate hubs, walled from each other.
 
 Real processes: two hubs are created with `hubctl init`, started with `hubctl run` (the same entry
 point a service definition executes) on free ports, and exercised over HTTP with signed requests.
@@ -20,26 +20,16 @@ import stat
 import subprocess
 import sys
 import time
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-HUBCTL = REPO / "tools" / "deploy" / "hubctl"
+HUBCTL = REPO / "tools" / "deploy" / "hubctl"          # the compatibility shim
+HUBCTL_CMD = [sys.executable, "-m", "agentco.hubctl"]  # the packaged program
 
 
-def load_hubctl():
-    loader = SourceFileLoader("hubctl_under_test", str(HUBCTL))
-    spec = spec_from_loader("hubctl_under_test", loader)
-    assert spec is not None
-    module = module_from_spec(spec)
-    loader.exec_module(module)
-    return module
-
-
-hubctl = load_hubctl()
+import agentco.hubctl as hubctl  # noqa: E402
 PG_HOST = "db.example"
 
 
@@ -104,7 +94,7 @@ def clean_env() -> dict:
 
 
 def ctl(*args: str, root: Path, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(HUBCTL), *args, "--root", str(root)], capture_output=True,
+    return subprocess.run([*HUBCTL_CMD, *args, "--root", str(root)], capture_output=True,
                           text=True, env=clean_env(), cwd=REPO, timeout=timeout)
 
 
@@ -155,7 +145,7 @@ class Running:
         self.inst = hubctl.Instance(root, name)
 
     def start(self) -> "Running":
-        self.proc = subprocess.Popen([sys.executable, str(HUBCTL), "run", self.name, "--root", str(self.root)],
+        self.proc = subprocess.Popen([*HUBCTL_CMD, "run", self.name, "--root", str(self.root)],
                                      env=clean_env(), cwd=REPO, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 40
@@ -322,7 +312,7 @@ def test_service_print_is_default_and_writes_nothing_then_install_uninstall_in_a
     assert written.exists() and written.read_text() == text
     ok(ctl("service", "client-a", "--uninstall", "--platform", platform, "--unit-dir", str(units), root=root))
     assert not written.exists()
-    both = subprocess.run([sys.executable, str(HUBCTL), "service", "client-a", "--print", "--install",
+    both = subprocess.run([*HUBCTL_CMD, "service", "client-a", "--print", "--install",
                            "--root", str(root)], capture_output=True, text=True, env=clean_env())
     assert both.returncode != 0          # mutually exclusive
 

@@ -1,0 +1,72 @@
+name: Release
+
+# Builds the wheel and sdist when a release tag is pushed and attaches them, with install.sh and a
+# SHA256SUMS file, to a GitHub Release. This is what `install.sh` and `hubctl upgrade` download;
+# docs/runbooks/install-and-upgrade.md is the operator's side of it.
+#
+# Same trigger discipline as release-image.yml (which fires on the same tags): `tags` only, no
+# `branches`, no `pull_request`, so a fork's pull request can never reach `contents: write`. The
+# credential is the run's own GITHUB_TOKEN, raised to write on the one job that publishes. A workflow
+# that only runs on a tag has no dry run on a branch, by construction; the first tag is the test.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The tag names the version the package says it is
+        # A release asset called 1.0.0 that contains 0.1.0 cannot be corrected quietly: people
+        # download it by name. Refuse before building anything.
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          declared=$(python3 - <<'PY'
+          import re
+          text = open("pyproject.toml").read()
+          print(re.search(r'(?m)^version\s*=\s*"([^"]+)"', text).group(1))
+          PY
+          )
+          [ "v${declared}" = "${TAG}" ] || { echo "FAIL: tag ${TAG} but pyproject.toml says ${declared}"; exit 1; }
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv python install 3.12
+
+      - name: Test suite
+        run: uv run --extra dev --extra server --extra mcp --python 3.12 pytest -q
+
+      - name: Build wheel and sdist
+        run: uv build --out-dir dist
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cp install.sh dist/install.sh
+          cd dist
+          sha256sum ./*.whl ./*.tar.gz install.sh | sed 's# \./# #' > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG}" --repo "${REPO}" --title "${TAG}" --generate-notes \
+            dist/*.whl dist/*.tar.gz dist/install.sh dist/SHA256SUMS

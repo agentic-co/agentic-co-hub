@@ -4,7 +4,7 @@ An operator with one hub per client engagement plus a personal one needs the hub
 other**. Each hub is its own process with its own port, database, actor/key table, human and verifier
 declarations and data directory. Nothing from one hub (data, credentials, keys, logs) is readable through
 another, and one hub's credential is refused by every other. This runbook uses
-[`tools/deploy/hubctl`](../../tools/deploy/hubctl) to make that the default and to prove it stays true.
+[`hubctl`](../../agentco/hubctl.py) (installed as a console script; see [install-and-upgrade.md](install-and-upgrade.md)) to make that the default and to prove it stays true.
 Background: [ADR 0008](../decisions/0008-control-loop-personal-and-company-hubs.md) (personal and company
 hubs), [`../docker.md`](../docker.md) (the single-hub container path).
 
@@ -32,7 +32,7 @@ Placeholders: `client-a`, `client-b`, `personal` (hub names), `hub.example` (a h
 | `hubctl run <name>` | foreground run with only that instance's settings; what the service definition executes |
 
 `--root` is accepted after the subcommand; `HUBCTL_ROOT` sets it for a shell. Run `hubctl` with the Python
-that has this package installed (`uv run --extra server --extra envelope python tools/deploy/hubctl ...`).
+that has this package installed (`uv run --extra server --extra envelope hubctl ...`).
 
 ## Layout A: two hubs on one machine
 

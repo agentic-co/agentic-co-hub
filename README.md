@@ -202,6 +202,20 @@ These are load-bearing, and each was derived from a failure mode rather than fro
 | **Every refusal carries a remediation.** | A tool that refuses without saying what to do instead teaches people it is broken. |
 | **Anything naming a company is configuration, not code.** | Which is what makes this repo publishable at all — see [CONTRIBUTING](CONTRIBUTING.md). |
 
+## Install
+
+From a tagged [release](https://github.com/agentic-co/agentic-co-hub/releases), no clone needed
+(Python 3.12+ or [uv](https://docs.astral.sh/uv/); macOS, Linux, WSL2):
+
+```sh
+curl -fsSL https://github.com/agentic-co/agentic-co-hub/releases/latest/download/install.sh | sh
+hubctl upgrade          # later: install the newest release and restart service-managed hubs
+```
+
+The installer verifies the wheel against the release's `SHA256SUMS` and never touches an existing hub.
+Pinning a version, Postgres, and the upgrade details:
+[`docs/runbooks/install-and-upgrade.md`](docs/runbooks/install-and-upgrade.md).
+
 ## Getting started
 
 Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
