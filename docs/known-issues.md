@@ -135,6 +135,21 @@ Version 1.0 was frozen when this was found, so it is recorded with a strict `xfa
 |---|---|---|
 | **H1** | `tools/deploy/hubctl add-actor <hub> <actor> --human/--verifier` refuses an actor that already has a credential (`cmd_add_actor`: "already has a credential ... refusing to replace it silently"), and no other subcommand changes an existing actor's declaration. An operator who created an actor with `--human` only and later needs it to be a verifier too has no command for it. | Edit `ASOP_VERIFIERS` (or `ASOP_HUMANS`) in that hub's `hub.env` by hand, after keeping a copy of the file outside the instance; restart the hub; run `hubctl check-isolation`. **Fix planned for 1.1:** re-declaring an existing actor with a role flag adds it to the variable without minting a credential or changing `keys.json`. The pinned test is `test_redeclaring_an_existing_actor_adds_the_role_without_a_new_credential` in `tests/test_deploy_hubctl.py` (`xfail(strict=True)`; delete the marker in the commit that fixes it). |
 
+## Umbrella hubs, step 1: left out on purpose (ADR 0017)
+
+- **One hop only.** An umbrella's read does not follow a member's own members. A cycle guard, a hop limit and
+  per-hop consent come first (ADR 0017 §4).
+- **No pushed notices, calendar or meetings, and no UI** through the umbrella. The read returns the JSON
+  lens only.
+- **The members file is read on every request.** A change takes effect at once, and a file that becomes
+  unsafe (mode, inline secret) refuses the whole read until it is fixed. There is no caching to go stale.
+- **`ageSeconds` is 0 for a member that answered**, because the read is live. It becomes meaningful only when
+  a later step shows stored replicas. `fetchedAt` is the umbrella's clock, not the member's.
+- **A member that drips bytes is abandoned, not killed.** The read returns on its deadline and the worker
+  thread finishes in the background. Bounded by the per-member timeout times the 50-member cap.
+- **Member URLs are not vetted like snapshot URLs.** The members file is operator-written configuration, so
+  an internal address is allowed. Do not generate it from untrusted input.
+
 ## Open, no test yet
 
 Small, cheap, and recorded here so they exist somewhere other than a chat log.

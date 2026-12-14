@@ -53,6 +53,7 @@ response path.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -63,9 +64,10 @@ from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from agentco import verifiers as verifiers_module
-from agentco import auth, authz, chains, clearance as clearance_module, db, hubid, idempotency, ownership, wire, digests, divergence, envelope, events, leases, metrics, policy, snapshots, views
+from agentco import auth, authz, chains, clearance as clearance_module, db, hubid, idempotency, ownership, wire, digests, divergence, envelope, events, leases, metrics, policy, snapshots, umbrella, views
 from agentco import payload as pl
 from agentco.errors import Refusal, Unauthenticated, human_required, transfer_refused
 from agentco.keys import NaturalKeyError
@@ -154,6 +156,7 @@ _IDENTITY = ("author", "author_kind")
 ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
     ("GET", "/hub"): wire.lenient(),
     ("GET", "/views/me"): wire.lenient(),
+    ("GET", "/views/umbrella"): wire.lenient(),
     ("GET", "/work/{item_id}"): wire.lenient(),
     ("POST", "/scope-claims"): wire.strict(
         ("repo", "prefixes", "intent", "holder", "ttlSeconds", "idempotencyKey"),
@@ -542,6 +545,8 @@ def create_app(
             ignored = wire.check(policy, payload, verb=verb, ignored=app.state.ignored) if policy else []
 
             result = work(actor, payload)
+            if inspect.isawaitable(result):
+                result = await result
             # A handler may answer with another success status (a held answer
             # is 202); the key never reaches the client.
             status_code = result.pop("_status", 200) if isinstance(result, dict) else 200
@@ -793,6 +798,57 @@ def create_app(
             }
 
         return await _handle(request, "view_me", work)
+
+    @app.get("/views/umbrella")
+    async def get_view_umbrella(request: Request) -> JSONResponse:
+        """This hub as an umbrella: its own lens for the signer plus each member's (ADR 0017).
+
+        Fail closed: no members file, no read; an actor the file does not list
+        as a viewer, no read. Members are read live, signed with credentials
+        THEY issued, and the result is returned, never stored.
+        """
+
+        async def work(actor: str, payload: dict) -> dict:
+            if request.query_params.keys():
+                raise Refusal(
+                    code="view_takes_no_parameter",
+                    message="GET /views/umbrella takes no parameter",
+                    remediation="Drop the parameters. The view is for the actor that signed the request.",
+                    http_status=400,
+                )
+            try:
+                config = umbrella.load_config()
+            except umbrella.UmbrellaConfigError as exc:
+                raise Refusal(
+                    code="umbrella_config_invalid",
+                    message=str(exc),
+                    remediation=f"Fix the file named by {umbrella.MEMBERS_ENV_VAR}; nothing was read.",
+                    http_status=500,
+                ) from exc
+            if config is None:
+                raise Refusal(
+                    code="not_an_umbrella",
+                    message="this hub declares no members",
+                    remediation=f"Set {umbrella.MEMBERS_ENV_VAR} to a members file to make it an umbrella hub.",
+                    http_status=404,
+                )
+            if actor not in config.viewers:
+                raise Refusal(
+                    code="umbrella_viewer_only",
+                    message=f"{actor!r} is not a declared viewer of this umbrella",
+                    remediation="Ask the umbrella's operator to list the actor under \"viewers\".",
+                    http_status=403,
+                )
+            own = {"state": "accepted", "hubId": app.state.hub_uid, "label": queue.hub_id,
+                   **views.lens(queue, viewer=actor)}
+            # Blocking network reads: off the event loop.
+            body = await run_in_threadpool(
+                umbrella.view, config,
+                umbrella={"hubId": app.state.hub_uid, "label": queue.hub_id}, own_lens=own,
+            )
+            return {"state": "accepted", **body}
+
+        return await _handle(request, "view_umbrella", work)
 
     @app.get("/events")
     async def get_events(request: Request) -> JSONResponse:

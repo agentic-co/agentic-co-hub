@@ -411,6 +411,19 @@ ASOP revisions. Session and episodic memory stay in the harness. Full record:
 what is not (the residuals path, the lesson hand-off, the memory channel between hubs), is in
 [`memory.md`](memory.md).
 
+## Umbrella hubs
+
+A hub that centralizes other hubs takes the **umbrella** role, and the hubs it centralizes are its
+**member hubs**. The role is generic and is not tied to a kind of hub: a person's hub with their client
+hubs, a business-unit hub with its team hubs, and an organization hub with its business-unit hubs are the
+same relationship. An umbrella shows member content only as a **live lens**. `GET /views/umbrella` (and
+`agentco umbrella view`) reads each member's `GET /views/me`, signed with a credential the member issued
+for that viewer, labels every result with its source and age, and returns it without storing it. A member
+that is down or refuses is a row with a status; it does not fail the read. Membership is declared on both
+ends (the member issues the credential, the umbrella lists the member in `AGENTCO_UMBRELLA_MEMBERS`), and
+with no declaration nothing flows. Step 1 reads one hop only. Decision record:
+[`0017`](decisions/0017-umbrella-hubs.md).
+
 ## Integration surface
 
 Two encodings over **one semantic core**: plain HTTP, and MCP for harnesses that speak it.

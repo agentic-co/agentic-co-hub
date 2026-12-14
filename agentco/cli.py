@@ -726,6 +726,51 @@ def cmd_hub_id(args) -> int:
     return 0
 
 
+def cmd_umbrella(args) -> int:
+    """`agentco umbrella view`: read this umbrella hub's `GET /views/umbrella` (ADR 0017).
+
+    The fan-out runs on the umbrella hub, which holds the member credentials;
+    this command only needs a credential the umbrella lists as a viewer.
+    Nothing is written locally.
+    """
+    from agentco.publish import RegistryError
+
+    missing = [v for v in ("AGENTCO_ACTOR", "AGENTCO_SECRET", "AGENTCO_URL") if not os.environ.get(v)]
+    if missing:
+        print(f"cannot read the umbrella: {', '.join(missing)} not set.", file=sys.stderr)
+        return 2
+    registry = Registry(os.environ["AGENTCO_ACTOR"], os.environ["AGENTCO_SECRET"], os.environ["AGENTCO_URL"])
+    try:
+        body = registry._call("GET", "/views/umbrella")
+    except RegistryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(body, indent=2))
+        return 0
+    print(_umbrella_text(body))
+    return 0
+
+
+def _umbrella_text(body: dict) -> str:
+    def rows(view: dict) -> list[str]:
+        out = []
+        for panel in ("askedOfMe", "mine"):
+            for r in view.get(panel, []):
+                out.append(f"    [{panel}] {r['title']}  ({r['status']}, {r['ageSeconds']}s)")
+        return out or ["    (nothing open)"]
+
+    head = body.get("umbrella", {})
+    lines = [f"umbrella: {head.get('label')}", "  self"]
+    lines += rows(body.get("self", {}))
+    for m in body.get("members", []):
+        suffix = f"  ({m['error']})" if m.get("error") else f"  age {m.get('ageSeconds', '?')}s"
+        lines.append(f"  member {m['label']}: {m['status']}{suffix}")
+        if m["status"] == "ok":
+            lines += rows(m["view"])
+    return "\n".join(lines)
+
+
 def cmd_human_key(args) -> int:
     """Enrol, revoke and list people's signing keys (ADR 0008 §3.2).
 
@@ -1415,6 +1460,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_hub.add_argument("--db", default=None, help="registry database (default: $AGENTCO_REGISTRY_DB)")
     p_hub.add_argument("--json", action="store_true", help="machine-readable output")
     p_hub.set_defaults(func=cmd_hub_id)
+
+    p_um = sub.add_parser(
+        "umbrella",
+        help="read an umbrella hub's picture: its own lens plus each member hub's, live, never stored",
+    )
+    um_sub = p_um.add_subparsers(dest="action", required=True)
+    um_view = um_sub.add_parser(
+        "view", help="GET /views/umbrella (needs AGENTCO_ACTOR, AGENTCO_SECRET, AGENTCO_URL)"
+    )
+    um_view.add_argument("--json", action="store_true", help="machine-readable output")
+    p_um.set_defaults(func=cmd_umbrella)
 
     p_hk = sub.add_parser(
         "human-key",
