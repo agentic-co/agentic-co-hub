@@ -106,6 +106,7 @@ class Registry:
         base_url: str = DEFAULT_BASE_URL,
         timeout: int = 15,
         via: Optional[str] = None,
+        agent_label: Optional[str] = None,
     ):
         self.actor = actor
         self.secret = secret
@@ -121,6 +122,11 @@ class Registry:
         # same row, signed by the same machine, and "did L1 convert to L2" has
         # no data behind it.
         self.via = via
+        # A self-reported label sent as `X-AgentCo-Agent-Label`, which the hub
+        # records beside the signing actor. An umbrella hub sets it to the
+        # viewer it is reading for (ADR 0017), so the member's own call log
+        # says who asked. Unsigned and unauthenticated, like every label.
+        self.agent_label = agent_label
 
     def _call(self, method: str, path: str, body: Optional[dict] = None, query: str = "") -> dict:
         raw = json.dumps(body).encode() if body is not None else b""
@@ -149,6 +155,7 @@ class Registry:
                 "X-AgentCo-Signature": _sign(self.secret, method, signed_path, timestamp, raw,
                                              query=query),
                 **({"X-AgentCo-Via": self.via} if self.via else {}),
+                **({"X-AgentCo-Agent-Label": self.agent_label} if self.agent_label else {}),
             },
         )
         try:

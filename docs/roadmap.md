@@ -67,6 +67,7 @@ in exactly the place it should have, the connectors.
 | Grace confirmation of a late answer (ADR 0008 Decision 3, §8 S4) | 🆕 | ✅ | **Built** (`GET /answers/held` lists held answers by slot and digest, never the verdict; a fresh signed answer for the slot applies and expires the held one; `tests/test_envelope.py`, `tests/test_gate_confirm_and_reassign.py`). Windows are 24 h fresh plus half as grace by default, configurable |
 | Gate reassignment for a removed person (ADR 0008 Decision 4) | 🆕 | ✅ | **Built** (`POST /gates/reassign`, declared human and declared administrator only, moves every open human gate naming the person, or the listed items, with its vehicle; `tests/test_gate_confirm_and_reassign.py`). Reassignment is explicit and manual; automatic reassignment waits for asop-spec 0.7.0 |
 | Views (ADR 0010) | 🆕 | ◐ | **Partly built:** step 1 only, `GET /views/me` (the signer's open gates and open work, oldest first, no parameters; `tests/test_views.py`). Not built: the notices and memory panels, the harness switchboard, the UI component |
+| Umbrella hubs (ADR 0017) | 🆕 | ◐ | **Step 1 built, the rest proposed:** any hub may centralize member hubs; `GET /views/umbrella` and `agentco umbrella view` read each member's `GET /views/me` live, in parallel, signed with a credential the member issued, and store nothing (`agentco/umbrella.py`, `tests/test_umbrella.py`). Not built: pushed notices through the umbrella, calendar and meetings in views, recursion beyond one hop, a UI, the runtime side |
 | Durable storage backend (SQLite) | 🆕 | ✅ | Opt-in via `AGENTCO_DB`; same interfaces, conformance-tested against the JSONL default |
 | Durable storage backend (Postgres) | 🆕 | ✅ | Opt-in via `AGENTCO_DB=postgresql://…`; thin `sqlite3.Connection`-shaped adapter (`agentco/pgadapter.py`) over `psycopg`, no second copy of the SQL; same conformance suite, `psycopg[binary]` is an optional `postgres` extra |
 | `tools/migrate_sqlite_to_pg.py` | 🆕 | ✅ | Idempotent cutover from a stopped SQLite file to Postgres; preserves `events.seq`/`calls.id`/`conflict_actions.id` and advances the identity sequence so a subscriber's cursor keeps resuming |
@@ -482,7 +483,8 @@ through the outbox),
 spec; cross-repo),
 [`0015`](decisions/0015-harness-knowledge-write-back.md) (lessons leave only as procedure revisions
 and, later, clean-room memory residuals), and
-[`0016`](decisions/0016-pinned-procedure-library.md) (procedure versions pinned by digest). Each
+[`0016`](decisions/0016-pinned-procedure-library.md) (procedure versions pinned by digest; the next record,
+[`0017`](decisions/0017-umbrella-hubs.md), is the umbrella-hub role). Each
 record has a "what the hub lacks today" section; the work that closes those gaps is planned in
 [Version 1.1](#version-11--mostly-planned-not-built).
 
