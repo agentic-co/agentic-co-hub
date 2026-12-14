@@ -331,3 +331,16 @@ def test_a_member_records_who_the_umbrella_read_for(client, paths):
     rows = sqlite3.connect(paths / "api.sqlite3").execute(
         "SELECT actor, agent_label FROM calls WHERE verb = 'view_me'").fetchall()
     assert rows == [("dana", "umbrella/eli")]
+
+
+def test_a_hubctl_credential_file_is_accepted_as_it_is(paths):
+    f = _members_file(paths, [_m("team-a")])
+    _write(paths / "team-a.secret", json.dumps({"hub": "team-a", "actor": "viewer-of-umbrella", "secret": "s3"}))
+    assert umbrella.load_config(f).members[0].secret == "s3"
+
+
+def test_a_credential_for_another_actor_is_refused(paths):
+    f = _members_file(paths, [_m("team-a")])
+    _write(paths / "team-a.secret", json.dumps({"hub": "team-a", "actor": "someone-else", "secret": "s3"}))
+    with pytest.raises(umbrella.UmbrellaConfigError, match="credential for 'someone-else'"):
+        umbrella.load_config(f)

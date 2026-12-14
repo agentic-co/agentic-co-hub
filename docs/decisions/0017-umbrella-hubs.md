@@ -84,7 +84,7 @@ to any umbrella instead of only to the personal hub.
 - **The member** declares it by issuing a credential to the umbrella. Issuing it is the consent.
   Revoking it ends the membership on that side at the next request, with no coordination.
 - **The umbrella** declares it by listing the member (label, URL, the actor to sign as, and the secret by
-  reference to a file with mode 0600) in a members file named by `AGENTCO_UMBRELLA_MEMBERS`. The same file
+  reference to a file with mode 0600, holding the bare secret or the credential JSON `hubctl add-actor` prints) in a members file named by `AGENTCO_UMBRELLA_MEMBERS`. The same file
   lists the **viewers**: the only actors who may read the umbrella's picture. The operator is not implicitly
   one, because an umbrella view fans out with credentials the operator may not be meant to use.
 - **Neither end alone creates a flow.** No declaration at the umbrella: the route answers 404 and nothing
