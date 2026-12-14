@@ -157,6 +157,8 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
     ("GET", "/hub"): wire.lenient(),
     ("GET", "/views/me"): wire.lenient(),
     ("GET", "/views/umbrella"): wire.lenient(),
+    ("GET", "/views/ritual"): wire.lenient(),
+    ("GET", "/views/umbrella/ritual"): wire.lenient(),
     ("GET", "/work/{item_id}"): wire.lenient(),
     ("POST", "/scope-claims"): wire.strict(
         ("repo", "prefixes", "intent", "holder", "ttlSeconds", "idempotencyKey"),
@@ -850,6 +852,89 @@ def create_app(
             return {"state": "accepted", **body}
 
         return await _handle(request, "view_umbrella", work)
+
+    def _ritual_since(request: Request):
+        """The one parameter the ritual views take, required and ISO 8601; anything else is refused."""
+        extra = sorted(k for k in request.query_params.keys() if k != "since")
+        if extra:
+            raise Refusal(
+                code="view_takes_no_parameter",
+                message=f"the ritual view takes only `since` (got {extra})",
+                remediation="Drop the other parameters. The view is for the actor that signed the request.",
+                http_status=400,
+            )
+        try:
+            return views.parse_since(request.query_params.get("since"))
+        except ValueError as exc:
+            raise Refusal(
+                code="ritual_since_invalid",
+                message=str(exc),
+                remediation="Send ?since=<ISO 8601>, e.g. the time of the last ritual.",
+                http_status=400,
+            ) from exc
+
+    @app.get("/views/ritual")
+    async def get_view_ritual(request: Request) -> JSONResponse:
+        """The signer's ritual lens: open, decisions waiting, closed since `since` (ADR 0018).
+
+        A sibling of `/views/me`, which stays parameterless. Titles and the
+        decision `summary`/`options` only; never a body.
+        """
+
+        def work(actor: str, payload: dict) -> dict:
+            since = _ritual_since(request)
+            return {
+                "state": "accepted",
+                "hubId": app.state.hub_uid,
+                "label": queue.hub_id,
+                **views.ritual(queue, viewer=actor, since=since),
+            }
+
+        return await _handle(request, "view_ritual", work)
+
+    @app.get("/views/umbrella/ritual")
+    async def get_view_umbrella_ritual(request: Request) -> JSONResponse:
+        """This hub as an umbrella, for a ritual: its own ritual plus each member's (ADR 0018).
+
+        Same fail-closed rules as `/views/umbrella` (declared members, declared
+        viewers). Members are read live and nothing is stored.
+        """
+
+        async def work(actor: str, payload: dict) -> dict:
+            since = _ritual_since(request)
+            try:
+                config = umbrella.load_config()
+            except umbrella.UmbrellaConfigError as exc:
+                raise Refusal(
+                    code="umbrella_config_invalid",
+                    message=str(exc),
+                    remediation=f"Fix the file named by {umbrella.MEMBERS_ENV_VAR}; nothing was read.",
+                    http_status=500,
+                ) from exc
+            if config is None:
+                raise Refusal(
+                    code="not_an_umbrella",
+                    message="this hub declares no members",
+                    remediation=f"Set {umbrella.MEMBERS_ENV_VAR} to a members file to make it an umbrella hub.",
+                    http_status=404,
+                )
+            if actor not in config.viewers:
+                raise Refusal(
+                    code="umbrella_viewer_only",
+                    message=f"{actor!r} is not a declared viewer of this umbrella",
+                    remediation="Ask the umbrella's operator to list the actor under \"viewers\".",
+                    http_status=403,
+                )
+            own = {"state": "accepted", "hubId": app.state.hub_uid, "label": queue.hub_id,
+                   **views.ritual(queue, viewer=actor, since=since)}
+            body = await run_in_threadpool(
+                umbrella.ritual_view, config,
+                umbrella={"hubId": app.state.hub_uid, "label": queue.hub_id}, own_ritual=own,
+                since=since.isoformat(), viewer=actor,
+            )
+            return {"state": "accepted", **body}
+
+        return await _handle(request, "view_umbrella_ritual", work)
 
     @app.get("/events")
     async def get_events(request: Request) -> JSONResponse:

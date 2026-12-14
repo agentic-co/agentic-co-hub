@@ -21,6 +21,7 @@ import json
 import os
 import stat
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from agentco.auth import AGENT_LABEL_MAX
+from agentco import views
 from agentco.publish import Registry, RegistryError
 
 MEMBERS_ENV_VAR = "AGENTCO_UMBRELLA_MEMBERS"
@@ -185,7 +187,8 @@ def _short(exc: BaseException) -> str:
 
 
 def _read_one(member: Member, fetch: Fetch, timeout: float, now: Callable[[], datetime],
-              label: Optional[str] = None) -> dict:
+              label: Optional[str] = None,
+              project: Optional[Callable[[dict], Optional[dict]]] = None) -> dict:
     row: dict = {"label": member.label}
     try:
         body = fetch(member, timeout, label)
@@ -197,14 +200,20 @@ def _read_one(member: Member, fetch: Fetch, timeout: float, now: Callable[[], da
         row.update(status="unreachable", error=_short(exc))
         return row
     if not isinstance(body, dict) or body.get("state") != "accepted" or not isinstance(body.get("hubId"), str):
-        row.update(status="unreachable", error="malformed response: not a /views/me body")
+        row.update(status="unreachable", error="malformed response: not a view body")
         return row
+    shown = {k: v for k, v in body.items() if k != "state"}
+    if project is not None:
+        shown = project(shown)  # type: ignore[assignment]
+        if shown is None:
+            row.update(status="unreachable", error="malformed response: not a ritual body")
+            return row
     row.update(
         hubId=body["hubId"],
         status="ok",
         fetchedAt=now().isoformat(),
         ageSeconds=0,
-        view={k: v for k, v in body.items() if k != "state"},
+        view=shown,
     )
     return row
 
@@ -215,6 +224,7 @@ def fan_out(
     viewer: Optional[str] = None,
     fetch: Fetch = _fetch_live,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    project: Optional[Callable[[dict], Optional[dict]]] = None,
 ) -> list[dict]:
     """Read every member in parallel. Order follows the declaration.
 
@@ -228,7 +238,7 @@ def fan_out(
     started = time.monotonic()
     deadline = config.timeout + 1.0
     label = viewer_label(viewer)
-    futures = [pool.submit(_read_one, m, fetch, config.timeout, now, label) for m in config.members]
+    futures = [pool.submit(_read_one, m, fetch, config.timeout, now, label, project) for m in config.members]
     rows: list[dict] = []
     try:
         for member, future in zip(config.members, futures):
@@ -261,3 +271,134 @@ def view(
         "self": own_lens,
         "members": fan_out(config, viewer=viewer, fetch=fetch, now=now),
     }
+
+
+
+# --- the ritual read (ADR 0018) ------------------------------------------------
+#
+# The same fan-out as `view`, pointed at each member's `GET /views/ritual`. The one
+# thing a member is told is the window (`since`) and who asked (the viewer label);
+# nothing a member returns is ever passed to another member, because every call
+# is built from the member's own entry and the window alone.
+
+
+def _ritual_fetch(since_iso: str) -> Fetch:
+    query = "?since=" + urllib.parse.quote(since_iso, safe="")
+
+    def fetch(member: Member, timeout: float, label: Optional[str] = None) -> dict:
+        registry = Registry(member.actor, member.secret, member.url,
+                            timeout=max(1, int(timeout + 0.999)), agent_label=label)
+        return registry._call("GET", "/views/ritual", query=query)
+
+    return fetch
+
+
+def ritual_view(
+    config: UmbrellaConfig,
+    *,
+    umbrella: dict,
+    own_ritual: dict,
+    since: str,
+    viewer: Optional[str] = None,
+    fetch: Optional[Fetch] = None,
+    now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+) -> dict:
+    """The ritual picture for one viewer: this hub's own ritual and every member's, live.
+
+    Each member answer is rebuilt from a whitelist (`views.scrub_ritual`) before it
+    is kept in the row, so a member that returns more than the contract allows
+    cannot make the umbrella carry a body.
+    """
+    return {
+        "umbrella": umbrella,
+        "since": since,
+        "self": own_ritual,
+        "members": fan_out(config, viewer=viewer, fetch=fetch or _ritual_fetch(since), now=now,
+                           project=views.scrub_ritual),
+    }
+
+
+def _one_line(value: object, limit: int = views.TITLE_MAX) -> str:
+    return views._flat(value if isinstance(value, str) else str(value), limit)
+
+
+def _age(seconds: object) -> str:
+    n = seconds if isinstance(seconds, int) and not isinstance(seconds, bool) else 0
+    if n >= 86400:
+        return f"{n // 86400}d"
+    if n >= 3600:
+        return f"{n // 3600}h"
+    return f"{max(n, 0) // 60}m"
+
+
+def _decision_lines(d: dict) -> list[str]:
+    head = f"- **{_one_line(d.get('title'))}** ({_one_line(d.get('status'), 30)}, {_age(d.get('ageSeconds'))})"
+    lines = [head]
+    if d.get("summary"):
+        lines.append(f"  - Summary: {_one_line(d['summary'], views.SUMMARY_MAX)}")
+    options = d.get("options") or []
+    if options:
+        lines.append("  - Options:")
+    for n, o in enumerate(options, 1):
+        parts = [f"{n}. {_one_line(o.get('label'), views.LABEL_MAX)}"]
+        for name, key in (("Pros", "pros"), ("Cons", "cons")):
+            pts = [_one_line(p, views.POINT_MAX) for p in o.get(key) or []]
+            parts.append(f"{name}: {'; '.join(pts) if pts else '-'}")
+        lines.append("    " + " | ".join(parts))
+    return lines
+
+
+def _group_lines(ritual_body: dict) -> list[str]:
+    counts = ritual_body.get("counts") or {}
+    openp = ritual_body.get("open") or {}
+    decisions = ritual_body.get("needsDecision") or []
+    decision_ids = {d.get("id") for d in decisions}
+    done = ritual_body.get("done") or []
+    lines = [f"### Needs your decision ({len(decisions)})"]
+    for d in decisions:
+        lines += _decision_lines(d)
+    if not decisions:
+        lines.append("(none)")
+    lines += ["", f"### Done since ({len(done)})"]
+    for r in done:
+        word = "done" if r.get("status") == "done" else "declined"
+        lines.append(f"- {_one_line(r.get('title'))} ({word}, {_one_line(r.get('closedAt'), 40)})")
+    if not done:
+        lines.append("(none)")
+    # A decision is listed once, under its own heading, not again as open work.
+    rows = [("asked of you", r) for r in openp.get("askedOfMe") or []] + \
+           [("yours", r) for r in openp.get("mine") or []]
+    rows = [(k, r) for k, r in rows if r.get("id") not in decision_ids]
+    lines += ["", f"### Open ({len(rows)})"]
+    for kind, r in rows:
+        lines.append(f"- [{kind}] {_one_line(r.get('title'))} "
+                     f"({_one_line(r.get('status'), 30)}, {_age(r.get('ageSeconds'))})")
+    if not rows:
+        lines.append("(none)")
+    def n(key: str) -> int:
+        v = counts.get(key)
+        return v if isinstance(v, int) and not isinstance(v, bool) else 0
+
+    lines += ["", "### Counts",
+              f"open {n('open')} (asked of you {n('askedOfMe')}, yours {n('mine')}) | "
+              f"decisions {n('needsDecision')} | done {n('done')} | declined {n('declined')}"]
+    return lines
+
+
+def render_ritual_markdown(body: dict) -> str:
+    """ONE concatenated summary, grouped by member. Only whitelisted fields are printed,
+    each flattened to one line, so member text cannot open a heading or a list."""
+    head = body.get("umbrella") or {}
+    out = [f"# Umbrella ritual since {_one_line(body.get('since'), 40)}", ""]
+    own = body.get("self")
+    if isinstance(own, dict) and own:
+        out += [f"## {_one_line(head.get('label') or 'this hub', views.LABEL_MAX)} (this hub)", ""]
+        out += _group_lines(own) + [""]
+    for m in body.get("members") or []:
+        label = _one_line(m.get("label"), views.LABEL_MAX)
+        if m.get("status") != "ok":
+            err = f": {_one_line(m['error'], 200)}" if m.get("error") else ""
+            out += [f"## {label}", "", f"Member {m.get('status')}{err}. Nothing is known about it from this read.", ""]
+            continue
+        out += [f"## {label}", ""] + _group_lines(m.get("view") or {}) + [""]
+    return "\n".join(out).rstrip() + "\n"

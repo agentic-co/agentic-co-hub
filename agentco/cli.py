@@ -752,6 +752,50 @@ def cmd_umbrella(args) -> int:
     return 0
 
 
+def cmd_umbrella_ritual(args) -> int:
+    """`agentco umbrella ritual`: ONE concatenated ritual summary over every member (ADR 0018).
+
+    Reads `GET /views/umbrella/ritual` on the umbrella hub. Markdown by default;
+    `--json` prints the body as returned. Nothing is written locally.
+    """
+    import urllib.parse
+    from datetime import datetime, timedelta, timezone
+
+    from agentco import umbrella as umbrella_module, views
+    from agentco.publish import RegistryError
+
+    if args.since and args.since_hours is not None:
+        print("give --since or --since-hours, not both.", file=sys.stderr)
+        return 2
+    try:
+        if args.since:
+            since = views.parse_since(args.since)
+        else:
+            hours = 24.0 if args.since_hours is None else args.since_hours
+            if not 0 < hours <= 24 * 90:
+                raise ValueError("--since-hours must be above 0 and at most 2160")
+            since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    missing = [v for v in ("AGENTCO_ACTOR", "AGENTCO_SECRET", "AGENTCO_URL") if not os.environ.get(v)]
+    if missing:
+        print(f"cannot read the umbrella: {', '.join(missing)} not set.", file=sys.stderr)
+        return 2
+    registry = Registry(os.environ["AGENTCO_ACTOR"], os.environ["AGENTCO_SECRET"], os.environ["AGENTCO_URL"])
+    query = "?since=" + urllib.parse.quote(since.isoformat(), safe="")
+    try:
+        body = registry._call("GET", "/views/umbrella/ritual", query=query)
+    except RegistryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(body, indent=2))
+    else:
+        print(umbrella_module.render_ritual_markdown(body), end="")
+    return 0
+
+
 def _umbrella_text(body: dict) -> str:
     def rows(view: dict) -> list[str]:
         out = []
@@ -1470,6 +1514,16 @@ def build_parser() -> argparse.ArgumentParser:
         "view", help="GET /views/umbrella (needs AGENTCO_ACTOR, AGENTCO_SECRET, AGENTCO_URL)"
     )
     um_view.add_argument("--json", action="store_true", help="machine-readable output")
+    um_ritual = um_sub.add_parser(
+        "ritual",
+        help="GET /views/umbrella/ritual: one summary across members (decisions, done since, open, counts)",
+    )
+    um_ritual.add_argument("--since", default=None, help="ISO 8601 start of the window (default: 24 hours ago)")
+    um_ritual.add_argument("--since-hours", type=float, default=None, help="window length in hours")
+    um_fmt = um_ritual.add_mutually_exclusive_group()
+    um_fmt.add_argument("--json", action="store_true", help="machine-readable output")
+    um_fmt.add_argument("--markdown", action="store_true", help="markdown summary (the default)")
+    um_ritual.set_defaults(func=cmd_umbrella_ritual)
     p_um.set_defaults(func=cmd_umbrella)
 
     p_hk = sub.add_parser(
