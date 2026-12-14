@@ -59,6 +59,8 @@ eval = ["litellm>=1.70"]
 # the project's virtualenv). Same entry point as `python -m agentco`.
 [project.scripts]
 agentco = "agentco.cli:main"
+# Operator tooling for several hubs on one machine, incl. `hubctl upgrade` (agentco/hubctl.py).
+hubctl = "agentco.hubctl:main"
 
 [tool.hatch.build.targets.wheel]
 # `evals` is deliberately absent: it lives in the repo, not in the package.

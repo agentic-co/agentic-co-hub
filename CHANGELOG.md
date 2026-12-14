@@ -18,6 +18,14 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: install and upgrade without a clone
+
+`hubctl` now ships in the package (`agentco/hubctl.py`, console script `hubctl`; `tools/deploy/hubctl` is a
+shim for existing service definitions). `install.sh` installs a checksum-verified release into its own
+virtualenv, `hubctl upgrade` installs a newer one and restarts service-managed hubs, and the `release.yml`
+workflow attaches the wheel, sdist, `install.sh` and `SHA256SUMS` to a tagged Release. Runbook:
+[`docs/runbooks/install-and-upgrade.md`](docs/runbooks/install-and-upgrade.md).
+
 ### Upgrading from 0.1.0
 
 Full procedure, operator checklist, client changes and rollback: [`docs/upgrading.md`](docs/upgrading.md).
