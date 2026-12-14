@@ -176,6 +176,8 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
     ("POST", "/work/{item_id}/report"): wire.strict(
         ("status", "attempt", "result", "idempotencyKey", "attestation"),
         "the fence, the idempotency key and the attestation"),
+    ("POST", "/work/{item_id}/resolve"): wire.strict(
+        ("outcome", "result", "until"), "the outcome an assignee settles an item with"),
     ("POST", "/work/{item_id}/adjudicate"): wire.strict(
         ("verdict", "evidence", "idempotencyKey"), "the adjudication record and its idempotency key",
         refused_by_name=("adjudicator", "by")),
@@ -1003,6 +1005,47 @@ def create_app(
             return {"state": "accepted", "item": json.loads(item.to_json())}
 
         return await _handle(request, "work_create", work)
+
+    @app.post("/work/{item_id}/resolve")
+    async def post_work_resolve(item_id: str, request: Request) -> JSONResponse:
+        """The assignee's answer to an item filed for them: done, declined or snoozed.
+
+        Not a lease verb, and on purpose: a person never pulls, so there is no
+        lease to report under. The authority is the signature alone. The signer's
+        party must own the item's assignee (the party and the person it acts for
+        are one party, `auth.owner_of`), so a runtime credential owned by a person
+        answers for that person and nobody else's items. An unassigned item is
+        nobody's to answer. ADR 0019.
+        """
+
+        def work(actor: str, payload: dict) -> dict:
+            item = queue.get(item_id)
+            if item is None:
+                raise unknown_item(item_id, "settle")
+            identities = auth.load_identities()
+            if not authz.party_owns(auth.owner_of(actor, identities) or actor, item.assigned_agent, identities):
+                raise Refusal(
+                    code="not_the_assignee",
+                    message=f"{actor!r} does not answer for the assignee of {item_id}",
+                    remediation="Sign as the assignee, or as a credential the key table says the assignee owns.",
+                    http_status=403,
+                )
+            try:
+                settled = queue.settle(
+                    item_id,
+                    pl.opt_str(payload, "outcome", "") or "",
+                    by=actor,
+                    assignee=item.assigned_agent or "",
+                    result=pl.opt_str(payload, "result"),
+                    until=pl.opt_str(payload, "until"),
+                )
+            except (WorkError, ValueError) as exc:
+                raise _work_refusal(exc) from exc
+            if settled is None:
+                raise unknown_item(item_id, "settle")
+            return {"state": "accepted", "item": json.loads(settled.to_json())}
+
+        return await _handle(request, "work_resolve", work)
 
     @app.post("/work/pull")
     async def post_work_pull(request: Request) -> JSONResponse:

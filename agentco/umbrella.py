@@ -17,6 +17,7 @@ over that hub's own queue and itself fans out to nobody.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -402,3 +403,66 @@ def render_ritual_markdown(body: dict) -> str:
             continue
         out += [f"## {label}", ""] + _group_lines(m.get("view") or {}) + [""]
     return "\n".join(out).rstrip() + "\n"
+
+
+# --- sending a decision down (ADR 0019 section 2) --------------------------
+
+#: What an umbrella may send down. A decision waits for a person; a task is work for
+#: whoever it is assigned to. Both are ordinary work items on the member.
+FILE_KINDS = ("decision", "task")
+MAX_BODY_CHARS = 20_000
+
+Send = Callable[[Member, dict, Optional[str]], dict]
+
+
+def _send_live(member: Member, body: dict, label: Optional[str] = None) -> dict:
+    registry = Registry(member.actor, member.secret, member.url, agent_label=label)
+    return registry.work_create(**body)
+
+
+def file_to_member(
+    config: UmbrellaConfig,
+    member_label: str,
+    title: str,
+    *,
+    viewer: str,
+    kind: str = "decision",
+    assign: Optional[str] = None,
+    body: Optional[str] = None,
+    natural_key: Optional[str] = None,
+    send: Optional[Send] = None,
+) -> dict:
+    """File one work item on a member hub, signed with the credential THAT member issued.
+
+    This is the "decision down" path. It reaches the member by an ordinary
+    `POST /work`, so everything the member enforces about filing applies to it
+    exactly as to any other credential: its route allowlist, its scope, its
+    natural-key rule. The umbrella gains no verb it did not already hold.
+
+    Fail closed: the viewer must be listed in the members file, the member must
+    exist, and the kind must be one an umbrella may send. The item is filed
+    unassigned unless `assign` names who it is for, and carries `origin:
+    umbrella` and the viewer, so the member can see where it came from. The
+    natural key is derived from the content, so sending the same decision twice
+    is one item, not two.
+    """
+    if viewer not in config.viewers:
+        raise UmbrellaConfigError(f"{viewer!r} is not a viewer of this umbrella; the members file lists who may act for it")
+    member = next((m for m in config.members if m.label == member_label), None)
+    if member is None:
+        known = ", ".join(m.label for m in config.members) or "none"
+        raise UmbrellaConfigError(f"no member labelled {member_label!r} (members: {known})")
+    if kind not in FILE_KINDS:
+        raise ValueError(f"kind must be one of {', '.join(FILE_KINDS)}, got {kind!r}")
+    if not title.strip():
+        raise ValueError("a work item needs a title")
+    if body is not None and len(body) > MAX_BODY_CHARS:
+        raise ValueError(f"the body is {len(body)} characters; keep it under {MAX_BODY_CHARS} and point to the rest")
+    digest = hashlib.sha256(f"{member_label}\n{kind}\n{title}\n{body or ''}".encode()).hexdigest()[:16]
+    metadata: dict = {"work_kind": kind, "origin": "umbrella", "umbrella_viewer": viewer}
+    if body:
+        metadata["description"] = body
+    payload: dict = {"title": title.strip(), "naturalKey": natural_key or f"umbrella:{digest}", "metadata": metadata}
+    if assign:
+        payload["assignedAgent"] = assign
+    return (send or _send_live)(member, payload, viewer_label(viewer))

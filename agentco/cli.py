@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from agentco import ado, routing
+from agentco import ado, routing, umbrella
 from agentco import db, divergence, hook, inject, leases, metrics
 from agentco.publish import Registry
 from agentco.sop import SopLibrary, resolve_sop_store
@@ -796,6 +796,39 @@ def cmd_umbrella_ritual(args) -> int:
     return 0
 
 
+def cmd_umbrella_file(args) -> int:
+    """`agentco umbrella file <member> "title"`: send a decision or task down to a member (ADR 0019).
+
+    Signs with the credential that member issued, read from this umbrella's
+    members file. `--as` names who is acting for the umbrella and must be a
+    viewer the file lists; the member records it beside the signing actor.
+    """
+    from agentco.publish import RegistryError
+
+    try:
+        config = umbrella.load_config(args.members)
+        if config is None:
+            print(f"this hub is not an umbrella: {umbrella.MEMBERS_ENV_VAR} is not set (or pass --members).", file=sys.stderr)
+            return 2
+        body = Path(args.body_file).read_text(encoding="utf-8") if args.body_file else None
+        result = umbrella.file_to_member(
+            config, args.member, args.title, viewer=args.as_viewer, kind=args.kind, assign=args.assign,
+            body=body.strip() if body else None, natural_key=args.natural_key)
+    except (umbrella.UmbrellaConfigError, ValueError, OSError) as exc:
+        print(f"not filed: {exc}", file=sys.stderr)
+        return 2
+    except RegistryError as exc:
+        print(f"the member refused: {exc}", file=sys.stderr)
+        return 1
+    item = result.get("item", {})
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"filed {item.get('id')} on {args.member}: {item.get('title')}"
+              + (f" (assigned to {item['assigned_agent']})" if item.get("assigned_agent") else ""))
+    return 0
+
+
 def _umbrella_text(body: dict) -> str:
     def rows(view: dict) -> list[str]:
         out = []
@@ -1525,6 +1558,20 @@ def build_parser() -> argparse.ArgumentParser:
     um_fmt.add_argument("--markdown", action="store_true", help="markdown summary (the default)")
     um_ritual.set_defaults(func=cmd_umbrella_ritual)
     p_um.set_defaults(func=cmd_umbrella)
+    um_file = um_sub.add_parser(
+        "file", help="send a decision or task down to a member hub, signed with the credential it issued")
+    um_file.add_argument("member", help="the member's label in the members file")
+    um_file.add_argument("title")
+    um_file.add_argument("--kind", choices=("decision", "task"), default="decision")
+    um_file.add_argument("--as", dest="as_viewer", required=True, metavar="VIEWER",
+                         help="who is acting for the umbrella; must be a viewer in the members file")
+    um_file.add_argument("--assign", default=None, help="the member-side actor the item is for")
+    um_file.add_argument("--body-file", default=None, help="a text file whose content is the item's description")
+    um_file.add_argument("--natural-key", default=None,
+                         help="override the content-derived key (the same key twice is one item)")
+    um_file.add_argument("--members", default=None, help=f"members file (default: ${umbrella.MEMBERS_ENV_VAR})")
+    um_file.add_argument("--json", action="store_true", help="machine-readable output")
+    um_file.set_defaults(func=cmd_umbrella_file)
 
     p_hk = sub.add_parser(
         "human-key",
