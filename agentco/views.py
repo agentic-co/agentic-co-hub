@@ -135,7 +135,9 @@ def _options(value: object) -> list[dict]:
 def _is_decision(item: WorkItem) -> bool:
     meta = item.metadata if isinstance(item.metadata, dict) else {}
     tags = meta.get("tags")
-    return meta.get("kind") in DECISION_KINDS or (
+    # `work_kind` is what the runtime's work sync and `umbrella file` stamp (ADR 0019); `kind` is
+    # the ritual convention (ADR 0018). Both mark a decision, so neither writer has to know the other.
+    return meta.get("kind") in DECISION_KINDS or meta.get("work_kind") in DECISION_KINDS or (
         isinstance(tags, list) and any(t in DECISION_TAGS for t in tags if isinstance(t, str)))
 
 
