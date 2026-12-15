@@ -18,6 +18,10 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Fixed: a decision filed by a runtime or an umbrella surfaces in the ritual view
+
+`metadata.work_kind: decision` (what the runtime's work sync and `umbrella file` stamp, ADR 0019) now marks a decision in `GET /views/ritual`, as `metadata.kind` and the tags already did (ADR 0018). Before, such an item sat in `open` and never in `needsDecision`.
+
 ### Added: runtimes file work, assignees settle it, umbrellas send decisions down
 
 [ADR 0019](docs/decisions/0019-runtimes-file-work-and-umbrellas-send-decisions-down.md). `POST /work/{id}/resolve`

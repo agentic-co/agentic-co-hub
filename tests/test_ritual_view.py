@@ -97,6 +97,16 @@ def test_a_tag_also_marks_a_decision_and_a_bare_one_has_no_options():
     assert d["title"] == "Tagged" and d["summary"] == "" and d["options"] == []
 
 
+def test_work_kind_decision_also_marks_a_decision():
+    """The runtime's work sync and `umbrella file` stamp `work_kind`, not `kind` (ADR 0019)."""
+    q = Fixed([_item("w-1", "Pick a vendor", metadata={"work_kind": "decision", "summary": "two bids",
+                                                       "options": [{"label": "A", "pros": ["cheap"]}]}),
+               _item("w-2", "Plain task", metadata={"work_kind": "task"})])
+    body = views.ritual(q, viewer="dana", since=SINCE, now=NOW)
+    assert [r["id"] for r in body["needsDecision"]] == ["w-1"]
+    assert body["needsDecision"][0]["options"][0]["label"] == "A"
+
+
 def test_a_closed_decision_is_done_not_a_pending_decision():
     q = Fixed([_item("a", "Decided", WorkStatus.DONE, closed_hours_ago=2, metadata={"kind": "decision"})])
     body = views.ritual(q, viewer="dana", since=SINCE, now=NOW)
