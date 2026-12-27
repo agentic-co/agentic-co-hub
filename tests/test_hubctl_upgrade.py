@@ -225,3 +225,132 @@ def test_same_version_is_a_noop_without_force(fleet, monkeypatch, capsys):
     monkeypatch.setattr(hubctl, "http_get", lambda *a, **k: pytest.fail("fetched although already current"))
     assert run_upgrade(root, "--version", "v1.0.0") == 0
     assert "already at 1.0.0" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------- --with-runtime
+
+RUNTIME = "/opt/example/bin/agentic-co"
+
+
+def _with_runtime(monkeypatch, *, found=True, runtime_rc=0, restart_rc=0):
+    """Put a fake `agentic-co` on PATH and record every command with its keyword arguments."""
+    paths = {"uv": "/usr/bin/uv", "agentic-co": RUNTIME if found else None}
+    monkeypatch.setattr(hubctl.shutil, "which", paths.get)
+    ran = []
+
+    def fake_run(cmd, **kwargs):
+        cwd = kwargs.get("cwd")
+        ran.append((cmd, cwd, Path(cwd).is_dir() if cwd else None))
+        rc = runtime_rc if cmd[0] == RUNTIME else restart_rc if cmd[0] == "systemctl" else 0
+        return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="")
+
+    monkeypatch.setattr(hubctl.subprocess, "run", fake_run)
+    monkeypatch.setattr(hubctl, "wait_healthy", lambda inst, **k: True)
+    return ran
+
+
+def _runtime_runs(ran):
+    return [cmd for cmd, _, _ in ran if cmd[0] == RUNTIME]
+
+
+def test_dry_run_with_runtime_shows_both_plans_and_changes_nothing(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setattr(hubctl, "http_get", lambda *a, **k: pytest.fail("dry run touched the network"))
+    assert run_upgrade(root, "--version", "v1.1.0", "--dry-run", "--with-runtime") == 0
+    assert [cmd for cmd, _, _ in ran] == [[RUNTIME, "upgrade", "--dry-run"]]
+    out = capsys.readouterr().out
+    assert "restart:   managed:" in out
+    assert f"runtime:   {RUNTIME} upgrade\n" in out
+    assert "nothing was downloaded" in out
+
+
+def test_runtime_is_upgraded_after_the_hub_from_a_neutral_directory(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    _stub_release(monkeypatch)
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.1.0", "--with-runtime") == 0
+    cmd, cwd, existed = ran[-1]
+    assert cmd == [RUNTIME, "upgrade"] and existed
+    assert not Path(cwd).is_relative_to(root)
+    assert [c[0] for c, _, _ in ran] == ["uv", "systemctl", RUNTIME]
+    out = capsys.readouterr().out
+    assert "hub: upgraded to v1.1.0\n" in out and "runtime: upgraded\n" in out
+
+
+def test_hub_already_current_still_upgrades_the_runtime(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setattr(hubctl, "http_get", lambda *a, **k: pytest.fail("fetched although already current"))
+    assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime") == 0
+    assert [cmd for cmd, _, _ in ran] == [[RUNTIME, "upgrade"]]
+    out = capsys.readouterr().out
+    assert "hub: already at 1.0.0\n" in out and "runtime: upgraded\n" in out
+
+
+def test_missing_runtime_still_upgrades_the_hub_then_fails(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    _stub_release(monkeypatch)
+    ran = _with_runtime(monkeypatch, found=False)
+    assert run_upgrade(root, "--version", "v1.1.0", "--with-runtime") == 1
+    assert [cmd[0] for cmd, _, _ in ran] == ["uv", "systemctl"]
+    out = capsys.readouterr().out
+    assert "hub: upgraded to v1.1.0\n" in out and "runtime: FAILED (agentic-co not found" in out
+
+
+def test_missing_runtime_in_a_dry_run_is_only_reported(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch, found=False)
+    assert run_upgrade(root, "--version", "v1.1.0", "--dry-run", "--with-runtime") == 0
+    assert ran == []
+    assert "runtime:   agentic-co not found" in capsys.readouterr().out
+
+
+def test_a_runtime_upgrade_that_fails_makes_the_exit_nonzero(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    _with_runtime(monkeypatch, runtime_rc=2)
+    assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime") == 1
+    assert "runtime: FAILED (exit 2)\n" in capsys.readouterr().out
+
+
+def test_a_failed_hub_restart_still_runs_the_runtime_and_fails(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    _stub_release(monkeypatch)
+    ran = _with_runtime(monkeypatch, restart_rc=1)
+    assert run_upgrade(root, "--version", "v1.1.0", "--with-runtime") == 1
+    assert _runtime_runs(ran) == [[RUNTIME, "upgrade"]]
+    out = capsys.readouterr().out
+    assert "hub: FAILED (installed v1.1.0, 1 hub(s) did not come back)\n" in out
+    assert "runtime: upgraded\n" in out
+
+
+def test_runtime_version_is_passed_through_and_implies_with_runtime(fleet, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.0.0", "--runtime-version", "2.3.4rc1") == 0
+    assert _runtime_runs(ran) == [[RUNTIME, "upgrade", "--version", "v2.3.4rc1"]]
+
+
+def test_a_bad_runtime_version_is_refused_before_anything_changes(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setattr(hubctl, "http_get", lambda *a, **k: pytest.fail("fetched despite a bad argument"))
+    assert run_upgrade(root, "--version", "v1.1.0", "--runtime-version", "main") == 1
+    assert ran == []
+    assert "not a release version" in capsys.readouterr().err
+
+
+def test_runtime_bin_chooses_the_command(fleet, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setattr(hubctl.shutil, "which", lambda name: name if name == "/srv/rt/agentic-co" else None)
+    assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime", "--runtime-bin", "/srv/rt/agentic-co") == 0
+    assert [cmd for cmd, _, _ in ran] == [["/srv/rt/agentic-co", "upgrade"]]
+
+
+def test_without_the_flag_the_runtime_is_left_alone(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.0.0") == 0
+    assert ran == []
+    assert "runtime" not in capsys.readouterr().out

@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import sqlite3
 import stat
@@ -48,6 +49,7 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 ACTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 OPERATOR = "operator"
+RUNTIME_BIN = "agentic-co"  # the node runtime's console script (a separate package)
 
 # Settings hubctl itself owns (the hub ignores them). Everything else in hub.env is read by the hub.
 CTL_PREFIX = "HUBCTL_"
@@ -921,10 +923,30 @@ def cmd_version(args) -> int:
     return 0
 
 
-def cmd_upgrade(args) -> int:
-    import hashlib
+def runtime_command(binary: Optional[str], version: Optional[str]) -> Optional[list[str]]:
+    """The node runtime's own upgrade command, or None when there is no runtime to run.
+    The path is made absolute because the command is run from another directory."""
+    found = shutil.which(binary or RUNTIME_BIN)
+    if not found:
+        return None
+    return [os.path.abspath(found), "upgrade", *(["--version", version] if version else [])]
+
+
+def run_runtime(cmd: list[str]) -> int:
+    """Run the runtime's command with its output passed through, in an empty temporary directory:
+    what it finds or writes in its working directory must not be a hub instance's."""
     import tempfile
 
+    sys.stdout.flush()
+    with tempfile.TemporaryDirectory(prefix="hubctl-runtime-") as tmp:
+        try:
+            return subprocess.run(cmd, cwd=tmp).returncode
+        except OSError as exc:
+            print(f"could not run {cmd[0]}: {exc}")
+            return 127
+
+
+def cmd_upgrade(args) -> int:
     root = resolve_root(args.root)
     platform = args.platform or detect_platform()
     repo = args.repo
@@ -937,6 +959,9 @@ def cmd_upgrade(args) -> int:
     insts = list_instances(root)
     managed = [i for i in insts if service_installed(i.name, platform)]
     uid = os.getuid()
+    with_runtime = args.with_runtime or args.runtime_version is not None
+    runtime_tag = normalize_tag(args.runtime_version) if args.runtime_version is not None else None
+    runtime = runtime_command(args.runtime_bin, runtime_tag) if with_runtime else None
 
     print(f"installed: {current}   target: {tag}   extras: {','.join(extras) or 'none'}")
     print(f"fetch:     {base}/{wheel} (verified against {base}/SHA256SUMS)")
@@ -947,11 +972,45 @@ def cmd_upgrade(args) -> int:
         else:
             print(f"skip:      {inst.name}: no {platform} service installed by hubctl (restart it yourself)")
     if args.dry_run:
+        code = 0
+        if with_runtime and runtime is None:
+            print(f"runtime:   {args.runtime_bin or RUNTIME_BIN} not found; it would not be upgraded")
+        elif runtime is not None:
+            print(f"runtime:   {shlex.join(runtime)}")
+            rc = run_runtime([*runtime, "--dry-run"])
+            if rc:
+                code = 1
+                print(f"runtime: FAILED (exit {rc})")
         print("dry run: nothing was downloaded, installed or restarted")
-        return 0
+        return code
+
     if current == tag[1:] and not args.force:
         print(f"already at {current}; nothing to do (--force reinstalls and restarts anyway)")
-        return 0
+        code, hub_result = 0, f"already at {current}"
+    else:
+        failed = install_and_restart(tag, base, wheel, extras, have_uv, insts, managed, platform, uid)
+        code = 1 if failed else 0
+        hub_result = (f"FAILED (installed {tag}, {failed} hub(s) did not come back)" if failed
+                      else f"upgraded to {tag}")
+    if not with_runtime:
+        return code
+
+    if runtime is None:
+        code, runtime_result = 1, f"FAILED ({args.runtime_bin or RUNTIME_BIN} not found; see --runtime-bin)"
+    else:
+        print(f"runtime:   {shlex.join(runtime)}")
+        rc = run_runtime(runtime)
+        code, runtime_result = (1, f"FAILED (exit {rc})") if rc else (code, "upgraded")
+    print(f"hub: {hub_result}")
+    print(f"runtime: {runtime_result}")
+    return code
+
+
+def install_and_restart(tag: str, base: str, wheel: str, extras: list[str], have_uv: bool,
+                        insts: list, managed: list, platform: str, uid: int) -> int:
+    """Download, verify and install the hub wheel, then restart; returns how many hubs failed."""
+    import hashlib
+    import tempfile
 
     with tempfile.TemporaryDirectory(prefix="hubctl-upgrade-") as tmp:
         sums = parse_sums(http_get(f"{base}/SHA256SUMS").decode("utf-8", "replace"))
@@ -980,7 +1039,7 @@ def cmd_upgrade(args) -> int:
             failed += 1
             print(f"{inst.name}: FAILED: restarted but nothing healthy on port {inst.port} after {HEALTH_WAIT:.0f}s "
                   f"(see {inst.log_dir / 'hub.log'})")
-    return 1 if failed else 0
+    return failed
 
 
 # --------------------------------------------------------------------------- CLI
@@ -1046,6 +1105,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="reinstall and restart even when already at that version")
     p.add_argument("--platform", choices=("launchd", "systemd"), help="default: detect")
     p.add_argument("--repo", default=RELEASE_REPO, help=f"GitHub owner/name to fetch releases from (default {RELEASE_REPO})")
+    p.add_argument("--with-runtime", action="store_true",
+                   help=f"then upgrade the node runtime on this machine with its own `{RUNTIME_BIN} upgrade`")
+    p.add_argument("--runtime-version", help="runtime release, e.g. v1.2.3 (default: its latest); implies --with-runtime")
+    p.add_argument("--runtime-bin", help=f"the runtime command to run (default: {RUNTIME_BIN} on PATH)")
     p.set_defaults(func=cmd_upgrade)
 
     return parser
