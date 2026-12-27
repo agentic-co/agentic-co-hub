@@ -21,7 +21,8 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 ### Added: `hubctl upgrade` can upgrade the node runtime too
 
 `hubctl upgrade --with-runtime` upgrades the hub and then runs the node runtime's own `agentic-co upgrade`
-on the same machine. `--runtime-version` and `--runtime-bin` choose the release and the command. See
+on the same machine. `--runtime-version` and `--runtime-bin` choose the release and the command, and
+`--runtime-config` names the node whose `doctor` check closes the upgrade. See
 [`docs/runbooks/install-and-upgrade.md`](docs/runbooks/install-and-upgrade.md).
 
 ### Fixed: a decision filed by a runtime or an umbrella surfaces in the ritual view

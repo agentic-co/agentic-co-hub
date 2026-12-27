@@ -50,6 +50,7 @@ ACTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 OPERATOR = "operator"
 RUNTIME_BIN = "agentic-co"  # the node runtime's console script (a separate package)
+RUNTIME_CONFIG_ENV = "AGENTIC_CO_CONFIG"  # how the runtime is told which node to check
 
 # Settings hubctl itself owns (the hub ignores them). Everything else in hub.env is read by the hub.
 CTL_PREFIX = "HUBCTL_"
@@ -932,15 +933,27 @@ def runtime_command(binary: Optional[str], version: Optional[str]) -> Optional[l
     return [os.path.abspath(found), "upgrade", *(["--version", version] if version else [])]
 
 
-def run_runtime(cmd: list[str]) -> int:
-    """Run the runtime's command with its output passed through, in an empty temporary directory:
-    what it finds or writes in its working directory must not be a hub instance's."""
+def runtime_config(path: Optional[str]) -> Optional[str]:
+    """Absolute path of the node config the runtime should check: --runtime-config, which must exist,
+    else an inherited one; None when neither is given."""
+    if path is not None:
+        if not os.path.isfile(path):
+            raise Fail(f"--runtime-config {path}: no such file")
+        return os.path.abspath(path)
+    inherited = os.environ.get(RUNTIME_CONFIG_ENV)
+    return os.path.abspath(inherited) if inherited else None
+
+
+def run_runtime(cmd: list[str], config: Optional[str], cwd: Optional[str]) -> int:
+    """Run the runtime's command with its output passed through. Without `cwd` it runs in an empty
+    temporary directory: what it finds or writes there must not be a hub instance's."""
     import tempfile
 
+    env = {**os.environ, RUNTIME_CONFIG_ENV: config} if config else None
     sys.stdout.flush()
     with tempfile.TemporaryDirectory(prefix="hubctl-runtime-") as tmp:
         try:
-            return subprocess.run(cmd, cwd=tmp).returncode
+            return subprocess.run(cmd, cwd=cwd or tmp, env=env).returncode
         except OSError as exc:
             print(f"could not run {cmd[0]}: {exc}")
             return 127
@@ -959,9 +972,15 @@ def cmd_upgrade(args) -> int:
     insts = list_instances(root)
     managed = [i for i in insts if service_installed(i.name, platform)]
     uid = os.getuid()
-    with_runtime = args.with_runtime or args.runtime_version is not None
+    with_runtime = args.with_runtime or args.runtime_version is not None or args.runtime_config is not None
     runtime_tag = normalize_tag(args.runtime_version) if args.runtime_version is not None else None
     runtime = runtime_command(args.runtime_bin, runtime_tag) if with_runtime else None
+    config = runtime_config(args.runtime_config) if with_runtime else None
+    node_dir = os.path.dirname(config) if config and args.runtime_config is not None else None
+    runtime_line = ""
+    if runtime is not None:
+        setting = f"{RUNTIME_CONFIG_ENV}={shlex.quote(config)} " if config else ""
+        runtime_line = f"runtime:   {setting}{shlex.join(runtime)}"
 
     print(f"installed: {current}   target: {tag}   extras: {','.join(extras) or 'none'}")
     print(f"fetch:     {base}/{wheel} (verified against {base}/SHA256SUMS)")
@@ -976,8 +995,8 @@ def cmd_upgrade(args) -> int:
         if with_runtime and runtime is None:
             print(f"runtime:   {args.runtime_bin or RUNTIME_BIN} not found; it would not be upgraded")
         elif runtime is not None:
-            print(f"runtime:   {shlex.join(runtime)}")
-            rc = run_runtime([*runtime, "--dry-run"])
+            print(runtime_line)
+            rc = run_runtime([*runtime, "--dry-run"], config, node_dir)
             if rc:
                 code = 1
                 print(f"runtime: FAILED (exit {rc})")
@@ -998,9 +1017,14 @@ def cmd_upgrade(args) -> int:
     if runtime is None:
         code, runtime_result = 1, f"FAILED ({args.runtime_bin or RUNTIME_BIN} not found; see --runtime-bin)"
     else:
-        print(f"runtime:   {shlex.join(runtime)}")
-        rc = run_runtime(runtime)
-        code, runtime_result = (1, f"FAILED (exit {rc})") if rc else (code, "upgraded")
+        print(runtime_line)
+        if not config:
+            print("note: no node config given (--runtime-config), so the runtime's closing doctor check has no "
+                  "node to check; its exit code may be non-zero for that reason alone")
+        rc = run_runtime(runtime, config, node_dir)
+        # The exit code alone does not say whether the install or the closing check failed.
+        hint = "" if config else " (no node config; re-run with --runtime-config)"
+        code, runtime_result = (1, f"FAILED (exit {rc}){hint}") if rc else (code, "upgraded")
     print(f"hub: {hub_result}")
     print(f"runtime: {runtime_result}")
     return code
@@ -1108,6 +1132,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--with-runtime", action="store_true",
                    help=f"then upgrade the node runtime on this machine with its own `{RUNTIME_BIN} upgrade`")
     p.add_argument("--runtime-version", help="runtime release, e.g. v1.2.3 (default: its latest); implies --with-runtime")
+    p.add_argument("--runtime-config", help="the node's config.yaml, for the runtime's closing doctor check; "
+                                            "implies --with-runtime")
     p.add_argument("--runtime-bin", help=f"the runtime command to run (default: {RUNTIME_BIN} on PATH)")
     p.set_defaults(func=cmd_upgrade)
 

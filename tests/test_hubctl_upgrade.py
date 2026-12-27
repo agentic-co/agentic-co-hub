@@ -232,13 +232,23 @@ def test_same_version_is_a_noop_without_force(fleet, monkeypatch, capsys):
 RUNTIME = "/opt/example/bin/agentic-co"
 
 
+class Runs(list):
+    """The recorded commands, plus the environment each child was given (None: inherited)."""
+
+    def __init__(self):
+        super().__init__()
+        self.envs = []
+
+
 def _with_runtime(monkeypatch, *, found=True, runtime_rc=0, restart_rc=0):
     """Put a fake `agentic-co` on PATH and record every command with its keyword arguments."""
     paths = {"uv": "/usr/bin/uv", "agentic-co": RUNTIME if found else None}
     monkeypatch.setattr(hubctl.shutil, "which", paths.get)
-    ran = []
+    monkeypatch.delenv("AGENTIC_CO_CONFIG", raising=False)
+    ran = Runs()
 
     def fake_run(cmd, **kwargs):
+        ran.envs.append(kwargs.get("env"))
         cwd = kwargs.get("cwd")
         ran.append((cmd, cwd, Path(cwd).is_dir() if cwd else None))
         rc = runtime_rc if cmd[0] == RUNTIME else restart_rc if cmd[0] == "systemctl" else 0
@@ -310,7 +320,7 @@ def test_a_runtime_upgrade_that_fails_makes_the_exit_nonzero(fleet, capsys, monk
     root, _ = fleet
     _with_runtime(monkeypatch, runtime_rc=2)
     assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime") == 1
-    assert "runtime: FAILED (exit 2)\n" in capsys.readouterr().out
+    assert "runtime: FAILED (exit 2) (no node config; re-run with --runtime-config)\n" in capsys.readouterr().out
 
 
 def test_a_failed_hub_restart_still_runs_the_runtime_and_fails(fleet, capsys, monkeypatch):
@@ -354,3 +364,68 @@ def test_without_the_flag_the_runtime_is_left_alone(fleet, capsys, monkeypatch):
     assert run_upgrade(root, "--version", "v1.0.0") == 0
     assert ran == []
     assert "runtime" not in capsys.readouterr().out
+
+
+@pytest.fixture
+def node_config(tmp_path):
+    path = tmp_path / "example node" / "config.yaml"
+    path.parent.mkdir()
+    path.write_text("name: example\n")
+    return path
+
+
+def test_runtime_config_sets_the_env_var_and_working_directory(fleet, capsys, monkeypatch, node_config):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.0.0", "--runtime-config", str(node_config)) == 0
+    cmd, cwd, _ = ran[-1]
+    assert cmd == [RUNTIME, "upgrade"] and Path(cwd) == node_config.parent
+    assert ran.envs[-1]["AGENTIC_CO_CONFIG"] == str(node_config)
+    out = capsys.readouterr().out
+    assert f"AGENTIC_CO_CONFIG='{node_config}' {RUNTIME} upgrade\n" in out
+    assert "no node config" not in out
+
+
+def test_a_relative_runtime_config_is_made_absolute(fleet, monkeypatch, node_config):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.chdir(node_config.parent)
+    assert run_upgrade(root, "--version", "v1.0.0", "--runtime-config", "config.yaml") == 0
+    assert ran.envs[-1]["AGENTIC_CO_CONFIG"] == str(Path.cwd() / "config.yaml")
+
+
+def test_an_inherited_node_config_is_passed_on(fleet, capsys, monkeypatch, node_config):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setenv("AGENTIC_CO_CONFIG", str(node_config))
+    assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime") == 0
+    assert ran.envs[-1]["AGENTIC_CO_CONFIG"] == str(node_config)
+    assert Path(ran[-1][1]) != node_config.parent
+    assert "no node config" not in capsys.readouterr().out
+
+
+def test_dry_run_shows_the_runtime_config(fleet, capsys, monkeypatch, node_config):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.1.0", "--dry-run", "--runtime-config", str(node_config)) == 0
+    assert [cmd for cmd, _, _ in ran] == [[RUNTIME, "upgrade", "--dry-run"]]
+    assert ran.envs[-1]["AGENTIC_CO_CONFIG"] == str(node_config)
+    assert f"runtime:   AGENTIC_CO_CONFIG='{node_config}' {RUNTIME} upgrade\n" in capsys.readouterr().out
+
+
+def test_a_missing_runtime_config_is_refused_before_anything_changes(fleet, capsys, monkeypatch, tmp_path):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    monkeypatch.setattr(hubctl, "http_get", lambda *a, **k: pytest.fail("fetched despite a bad argument"))
+    assert run_upgrade(root, "--version", "v1.1.0", "--runtime-config", str(tmp_path / "absent.yaml")) == 1
+    assert ran == []
+    assert "--runtime-config" in capsys.readouterr().err
+
+
+def test_no_node_config_is_said_before_the_runtime_runs(fleet, capsys, monkeypatch):
+    root, _ = fleet
+    ran = _with_runtime(monkeypatch)
+    assert run_upgrade(root, "--version", "v1.0.0", "--with-runtime") == 0
+    assert ran.envs[-1] is None
+    out = capsys.readouterr().out
+    assert out.index("note: no node config given") < out.index("runtime: upgraded")
