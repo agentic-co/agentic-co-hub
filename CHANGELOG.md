@@ -18,6 +18,13 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: `hubctl upgrade` can upgrade the node runtime too
+
+`hubctl upgrade --with-runtime` upgrades the hub and then runs the node runtime's own `agentic-co upgrade`
+on the same machine. `--runtime-version` and `--runtime-bin` choose the release and the command, and
+`--runtime-config` names the node whose `doctor` check closes the upgrade. See
+[`docs/runbooks/install-and-upgrade.md`](docs/runbooks/install-and-upgrade.md).
+
 ### Fixed: a decision filed by a runtime or an umbrella surfaces in the ritual view
 
 `metadata.work_kind: decision` (what the runtime's work sync and `umbrella file` stamp, ADR 0019) now marks a decision in `GET /views/ritual`, as `metadata.kind` and the tags already did (ADR 0018). Before, such an item sat in `open` and never in `needsDecision`.

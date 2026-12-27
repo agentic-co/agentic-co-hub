@@ -83,6 +83,30 @@ hubctl upgrade --version v1.2.3          # a specific one (also how you roll bac
 If it is already at the target version it says so and does nothing; `--force` reinstalls and restarts anyway.
 `hubctl version` prints the installed version.
 
+### Upgrading the node runtime in the same step
+
+If this machine also has the node runtime (`agentic-co`, a separate package), `--with-runtime` upgrades
+it after the hub, including when the hub is already at the target:
+
+```sh
+hubctl upgrade --runtime-config /srv/example-node/config.yaml --dry-run   # both plans; changes nothing
+hubctl upgrade --runtime-config /srv/example-node/config.yaml
+```
+
+hubctl does not download the runtime itself. It runs `agentic-co upgrade`, which verifies and installs its
+own release. `--runtime-version v1.2.3` picks a release (and implies `--with-runtime`), and
+`--runtime-bin PATH` picks which `agentic-co` to run. The exit code is non-zero if a hub did not come back
+or the runtime upgrade failed; if no runtime is found, the hub is still upgraded and the exit code is
+non-zero.
+
+`agentic-co upgrade` ends by running `doctor` and returns its exit code, so a finding about the node makes
+the command fail even when the new version was installed: read the output above the summary.
+`--runtime-config PATH` names the node to check (it implies `--with-runtime`). The runtime then runs in that
+file's directory with `AGENTIC_CO_CONFIG` set to it. An `AGENTIC_CO_CONFIG` already in your environment is
+passed on. With neither, the runtime runs in an empty temporary directory, `doctor` has no node to check and
+can fail for that reason alone, and hubctl says so. A long-running
+`agentic-co daemon` is not restarted: restart it yourself.
+
 ### If a hub does not come back
 
 Read its log (`<root>/<name>/logs/hub.log`), and the migration notes in [upgrading.md](../upgrading.md).
