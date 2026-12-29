@@ -43,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import tempfile
 import uuid
 from contextlib import contextmanager
@@ -428,14 +429,17 @@ class MemoryStore:
         self._audit({"item_id": item.item_id, "version": item.version, "action": action,
                      "actor": actor, "at": item.updated_at, "record": asdict(item)})
         self._put(item)
+        # The label, never the content: the feed filters on the label
+        # (`events.WALLED_KINDS`), and a payload carrying the title would
+        # put content one filter bug away from every reader.
+        self._announced("MemoryChanged", actor, {
+            "itemId": item.item_id, "label": item.label, "layer": item.layer, "space": item.space,
+            "version": item.version, "action": action, "authority": item.authority,
+        })
+
+    def _announced(self, kind: str, actor: str, payload: dict) -> None:
         if self.announce is not None:
-            # The label, never the content: the feed filters on the label
-            # (`events.WALLED_KINDS`), and a payload carrying the title would
-            # put content one filter bug away from every reader.
-            self.announce("MemoryChanged", actor, {
-                "itemId": item.item_id, "label": item.label, "layer": item.layer, "space": item.space,
-                "version": item.version, "action": action, "authority": item.authority,
-            })
+            self.announce(kind, actor, payload)
 
     def _visible(self, item: Optional[MemoryItem], clearance: Clearance) -> TypeGuard[MemoryItem]:
         return (item is not None and clearance.allows(item.owner, item.level)
@@ -878,13 +882,43 @@ class SqlMemoryStore(MemoryStore):
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
+        outer = self._in_tx
+        queued: list = []
         with self._backing._write_tx():
-            outer = self._in_tx
             self._tx_state.active = True
+            self._tx_state.queued = queued
             try:
                 yield
             finally:
                 self._tx_state.active = outer
+        # Reached only after COMMIT: a rollback raises out of the block above,
+        # and its announcements go with it.
+        for kind, actor, payload in queued:
+            self._announce_committed(kind, actor, payload)
+
+    def _announced(self, kind: str, actor: str, payload: dict) -> None:
+        """Hold the event until the write commits. The feed writes on another
+        connection, which on SQLite cannot write while this one holds the
+        write lock on the same file: announcing inside the transaction waits
+        out the busy timeout against ourselves and fails the write."""
+        if self._in_tx:
+            self._tx_state.queued.append((kind, actor, payload))
+        else:
+            self._announce_committed(kind, actor, payload)
+
+    def _announce_committed(self, kind: str, actor: str, payload: dict) -> None:
+        """Never fails the write: it has already landed, and an error here would
+        invite a retry of an operation that succeeded."""
+        if self.announce is None:
+            return
+        try:
+            self.announce(kind, actor, payload)
+        except Exception as exc:  # noqa: BLE001 - see docstring
+            print(
+                f"agentco: {kind} for {payload.get('itemId')!r} was NOT announced "
+                f"on the feed: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
 
     def _conn(self):
         return self._backing._conn

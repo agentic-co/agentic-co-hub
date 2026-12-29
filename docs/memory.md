@@ -45,6 +45,10 @@ A memory item is a short authored record held next to the ASOPs (`agentco/memory
 
 Every write appends the whole record to an audit (`memory_versions`, or `<store>.audit` for JSONL).
 
+On the SQL backends the audit row and the item commit in one transaction, and `MemoryChanged` is
+put on the feed after that commit, not inside it. A write that rolls back announces nothing. If the
+announcement fails, the write stands and the failure is logged on the hub; that event is not resent.
+
 Backends: JSONL at `AGENTCO_MEMORY_STORE` (default `memory.jsonl`) when `AGENTCO_DB` is unset;
 the `memory_items` / `memory_versions` tables (migration 0013) on SQLite or Postgres when it is set.
 This hub's id is `AGENTCO_HUB_ID` (default `local`).
