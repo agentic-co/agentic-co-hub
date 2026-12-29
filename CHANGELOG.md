@@ -18,6 +18,10 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: `memory_revise` joins the outbox push set
+
+A line `{item_id, expected_version, <fields>}` writes a new version of a memory item through `POST /memory/{id}/revise`, which now takes an optional `idempotencyKey`. `expected_version` is required on the line; a stale version, an unknown or uncleared item, bad fields and `memory_disabled` are final refusals. Experimental with the rest of `/memory`; outside the conformance scenarios.
+
 ### Fixed: memory writes on the SQLite backend no longer fail with `database is locked`
 
 With the store and the registry in one SQLite file (`AGENTCO_DB`), creating, revising, pinning, moving, retiring or replicating a memory item waited out the busy timeout and failed. `MemoryChanged` is now put on the feed after the write commits, and a failed announcement is logged without failing the write.

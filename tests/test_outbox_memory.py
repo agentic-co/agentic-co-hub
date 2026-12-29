@@ -27,10 +27,11 @@ from fastapi.testclient import TestClient
 from agentco import auth
 from agentco.app import ROUTE_BODIES, create_app
 from agentco.errors import Refusal
-from agentco.outbox import PUSH_VERBS, Outbox, drain, registry_publisher, validate_line
+from agentco.outbox import MEMORY_REVISE_KEYS, PUSH_VERBS, Outbox, drain, registry_publisher, validate_line
 from agentco.publish import Registry, RegistryError
 
 VERB = "memory_create"
+REVISE = "memory_revise"
 KEYS = {"dana": "dana-secret", "kofi": "kofi-secret", "operator": "op-secret"}
 CLEARANCES = {"dana": {"acme": "confidential"}, "kofi": {"acme": "internal"}}
 LEVELS = ("all", "internal", "confidential", "private")
@@ -321,16 +322,143 @@ def test_a_hub_refusal_of_the_body_comes_back_as_a_refusal_not_a_retry(hub, box)
 
 
 # --------------------------------------------------------------------------- #
+# memory_revise
+# --------------------------------------------------------------------------- #
+
+
+def revise_payload(item: dict, **over) -> dict:
+    base = {"item_id": item["item_id"], "expected_version": item["version"],
+            "body": "It resumes after two retries."}
+    base.update(over)
+    return base
+
+
+def seeded(hub, actor="kofi", **over) -> dict:
+    return http_post(hub, "/memory", actor, memory_payload(**over)).json()["item"]
+
+
+def held(hub, item) -> dict:
+    return http_get(hub, f"/memory/{item['item_id']}", "dana").json()["item"]
+
+
+def test_the_revise_keys_are_exactly_the_wire_body_of_the_revise_route():
+    wire = set(ROUTE_BODIES[("POST", "/memory/{item_id}/revise")].keys)
+    assert set(MEMORY_REVISE_KEYS) == wire - {"expected_version", "idempotencyKey"}
+    assert {"expected_version", "idempotencyKey"} <= wire
+
+
+def test_memory_revise_publishes_and_replay_is_one_bump(hub, box):
+    item = seeded(hub)
+    publish = registry_publisher(Loopback("kofi", hub))
+    line = box.push(REVISE, revise_payload(item, title="Retry twice", tags=["export", "retry"]),
+                    agent_label="aider")
+    result = drain(box, publish)
+    assert (result["published"], result["refused"], result["retryable"]) == (1, 0, 0)
+    assert result["receipts"][0]["result"] == {"state": "accepted", "status": "active",
+                                               "item_id": item["item_id"], "version": 2}
+
+    # The drainer died before settling: the same line goes out again.
+    assert publish(line)["item"]["version"] == 2
+    now = held(hub, item)
+    assert (now["version"], now["title"], now["body"]) == (2, "Retry twice", "It resumes after two retries.")
+    assert now["updated_by"] == "kofi"
+    history = http_get(hub, f"/memory/{item['item_id']}/history", "kofi").json()["history"]
+    assert [h["action"] for h in history] == ["create", "revise"]
+
+
+@pytest.mark.parametrize("case,code", [
+    ("stale", "work_conflict"),
+    ("unknown", "memory_unknown"),
+    ("uncleared", "memory_unknown"),
+    ("bad_field", "memory_invalid"),
+    ("nothing", "memory_invalid"),
+])
+def test_memory_revise_refusals(hub, box, case, code):
+    item = seeded(hub, "dana", label={"owner": "acme", "level": "confidential"}) \
+        if case == "uncleared" else seeded(hub)
+    payload = revise_payload(item)
+    if case == "stale":
+        payload["expected_version"] = 7
+    elif case == "unknown":
+        payload["item_id"] = "mem-000000000000"
+    elif case == "bad_field":
+        payload["kind"] = "rumour"
+    elif case == "nothing":
+        del payload["body"]
+    box.push(REVISE, payload)
+    result = drain(box, registry_publisher(Loopback("kofi", hub)))
+    assert (result["published"], result["refused"], result["retryable"]) == (0, 1, 0)
+    receipt = result["receipts"][0]
+    assert receipt["code"] == code and receipt["message"]
+    assert box.pending() == [], "final, not retried"
+    assert held(hub, item) == item
+
+
+def test_memory_revise_with_memory_off_is_a_final_refusal(tmp_path, box):
+    box.push(REVISE, {"item_id": "mem-000000000000", "expected_version": 1, "body": "b"})
+    result = drain(box, registry_publisher(Loopback("kofi", make_app(tmp_path, memory=False))))
+    assert result["receipts"][0]["code"] == "memory_disabled"
+    assert box.pending() == []
+
+
+def test_memory_revise_that_never_reached_the_hub_stays_queued(box):
+    class Down:
+        def memory_revise(self, *args, **kwargs):
+            raise OSError("connection refused")
+
+    box.push(REVISE, {"item_id": "mem-1", "expected_version": 1, "body": "b"})
+    assert drain(box, registry_publisher(Down()))["retryable"] == 1
+    assert len(box.pending()) == 1
+
+
+@pytest.mark.parametrize("change,named", [
+    ({"label": {"owner": "acme", "level": "all"}}, "label"),
+    ({"layer": "shared"}, "layer"),
+    ({"actor": "dana"}, "actor"),
+    ({"updated_by": "dana"}, "updated_by"),
+    ({"expected_version": None}, "expected_version"),
+    ({"expected_version": "1"}, "expected_version"),
+    ({"expected_version": True}, "expected_version"),
+    ({"item_id": ""}, "item_id"),
+    ({"item_id": "mem-1/retire"}, "item_id"),
+    ({"item_id": ".."}, "item_id"),
+])
+def test_memory_revise_is_refused_at_the_write_boundary(box, change, named):
+    payload = {"item_id": "mem-1", "expected_version": 1, "body": "b", **change}
+    with pytest.raises(Refusal) as caught:
+        box.push(REVISE, payload)
+    assert named in caught.value.message
+    assert box.pending() == []
+
+
+@pytest.mark.parametrize("drop,extra,named", [
+    ("expected_version", {}, "expected_version"),
+    (None, {"bodee": "typo"}, "bodee"),
+])
+def test_a_hand_written_bad_revise_line_is_quarantined_with_the_reason(hub, box, drop, extra, named):
+    item = seeded(hub)
+    payload = revise_payload(item, **extra)
+    payload.pop(drop, None)
+    box.dir.mkdir(parents=True, exist_ok=True)
+    box.path.write_text(json.dumps({"line_id": "ob_2", "at": "2026-01-01T00:00:00+00:00",
+                                    "verb": REVISE, "payload": payload}) + "\n")
+    result = drain(box, registry_publisher(Loopback("kofi", hub)))
+    assert (result["published"], result["quarantined"]) == (0, 1)
+    assert named in box.read_receipts()[-1]["detail"]
+    assert held(hub, item) == item and box.pending() == []
+
+
+# --------------------------------------------------------------------------- #
 # the conformance carve-out is pinned
 # --------------------------------------------------------------------------- #
 
 
-def test_the_conformance_carve_out_is_exactly_memory_create():
-    """The scenarios do not exercise this verb (shared memory is not in the
-    conformance core). That is a decision about one verb; this fails if it
+def test_the_conformance_carve_out_is_exactly_the_memory_verbs():
+    """The scenarios do not exercise these verbs (shared memory is not in the
+    conformance core). That is a decision about shared memory; this fails if it
     becomes a habit, or if the verb is ever put under the scenarios and the
     carve-out is left behind."""
     from agentco.conformance import CARRIES, OUTSIDE_CONFORMANCE
 
-    assert OUTSIDE_CONFORMANCE == {VERB}
-    assert set(CARRIES["outbox"]) == set(PUSH_VERBS) - {VERB}
+    assert OUTSIDE_CONFORMANCE == {VERB, REVISE}
+    assert set(CARRIES["outbox"]) == set(PUSH_VERBS) - {VERB, REVISE}

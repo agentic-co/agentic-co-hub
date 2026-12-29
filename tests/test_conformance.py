@@ -38,7 +38,7 @@ def test_every_transport_carries_something_in_the_scenarios_that_concern_it():
                 if outcome["via"] == transport:
                     exercised[transport].add(outcome["step"].split(" ", 1)[1])
     # CARRIES is PUSH_VERBS less the pinned carve-out (see
-    # `test_the_conformance_carve_out_is_exactly_memory_create`).
+    # `test_the_conformance_carve_out_is_exactly_the_memory_verbs`).
     assert exercised["outbox"] == set(CARRIES["outbox"]), exercised["outbox"] ^ set(CARRIES["outbox"])
     assert exercised["mcp"] == set(CARRIES["mcp"]), exercised["mcp"] ^ set(CARRIES["mcp"])
     assert exercised["mcp-remote"] == set(CARRIES["mcp-remote"])

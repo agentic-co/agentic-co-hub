@@ -491,6 +491,28 @@ class Registry:
             out["idempotencyKey"] = idempotency_key
         return self._call("POST", "/memory", out)
 
+    def memory_revise(
+        self,
+        item_id: str,
+        expected_version: int,
+        changes: dict,
+        agent_label: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+    ) -> dict:
+        """Write a new version of a memory item, authored by the signature.
+
+        `changes` is sent as given, so the hub refuses what it will not take.
+        A version that moved since `expected_version` answers `work_conflict`
+        (409). `idempotency_key` makes a retry return the recorded version
+        instead of that refusal.
+        """
+        out: dict[str, Any] = {**changes, "expected_version": expected_version}
+        if agent_label:
+            out["agentLabel"] = agent_label
+        if idempotency_key:
+            out["idempotencyKey"] = idempotency_key
+        return self._call("POST", f"/memory/{item_id}/revise", out)
+
     def sop_get(self, sop_id: str, version: Optional[int] = None) -> dict:
         """One version, or the active one. A miss is `sop: null`, not an error."""
         return self._call("GET", f"/sops/{sop_id}", None, f"?version={version}" if version else "")
