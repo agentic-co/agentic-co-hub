@@ -322,6 +322,18 @@ class Registry:
             body["until"] = until
         return self._call("POST", f"/work/{item_id}/resolve", body)
 
+    def work_answer(self, item_id: str, text: str, *, option: Optional[str] = None,
+                    agent_label: Optional[str] = None, idempotency_key: Optional[str] = None) -> dict:
+        """Write an answer on an item assigned to your party; the item stays open."""
+        body: dict[str, Any] = {"text": text}
+        if option is not None:
+            body["option"] = option
+        if agent_label:
+            body["agentLabel"] = agent_label
+        if idempotency_key:
+            body["idempotencyKey"] = idempotency_key
+        return self._call("POST", f"/work/{item_id}/answer", body)
+
     def work_pull(self, capabilities: Optional[list[str]] = None, ttl_seconds: Optional[int] = None) -> dict:
         """Claim the next item this actor can run.
 

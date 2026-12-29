@@ -93,6 +93,8 @@ def test_the_push_set_carries_reports_and_not_filings():
         "memory_create",
         # A new version of one, under the same credential and walls.
         "memory_revise",
+        # An assignee's words on an item already theirs; it files nothing.
+        "work_answer",
     }
 
 

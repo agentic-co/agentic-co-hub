@@ -64,9 +64,9 @@ agent side — a local drainer, run by someone with the registry credential,
 picks the line up, signs it, and delivers it.
 
 The line has five fields — `line_id`, `at`, `verb`, `payload`, and an optional
-`agent_label` — and only ten verbs are accepted: `claim_scope`,
+`agent_label` — and only eleven verbs are accepted: `claim_scope`,
 `release_scope`, `snapshot`, `work_report`, `attest`, `adjudicate`, `sop_revise`,
-`sop_activate`, `memory_create`, `memory_revise` (the memory verbs are experimental, off unless the hub has memory on). `work_create` is
+`sop_activate`, `memory_create`, `memory_revise` (the memory verbs are experimental, off unless the hub has memory on), `work_answer`. `work_create` is
 deliberately not in that set: pushing a scope claim or a report is a statement
 about work you're already doing, and filing work into somebody else's queue is
 a different act — it has a consequence for a person who didn't ask for it, and

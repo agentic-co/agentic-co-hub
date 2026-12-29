@@ -120,6 +120,10 @@ PUSH_VERBS: tuple[str, ...] = (
     # `expected_version` is required here, because a line is sent some time
     # after it was written and must not overwrite what changed in between.
     "memory_revise",
+    # An assignee's answer on an open item: `POST /work/{id}/answer`, in the
+    # work class of ADR 0013 section 3.6. It says something about work that
+    # already exists and is yours; it files nothing and closes nothing.
+    "work_answer",
 )
 
 # Reserved for the push set, blocked on their transport rather than on a
@@ -143,6 +147,10 @@ MEMORY_CREATE_KEYS: tuple[str, ...] = (
 # What `POST /memory/{id}/revise` can change (its `ROUTE_BODIES` entry less
 # `expected_version` and the idempotency key; a test pins the two together).
 MEMORY_REVISE_KEYS: tuple[str, ...] = ("title", "body", "kind", "tags", "applies_to", "provenance")
+
+# What a `work_answer` line carries: the item (camelCase, as the other work
+# verbs spell it) and the body of `POST /work/{id}/answer` less the key.
+WORK_ANSWER_KEYS: tuple[str, ...] = ("text", "option")
 
 # The item id becomes part of the request path, so it is one plain segment.
 _ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -284,6 +292,8 @@ def validate_line(record: Any) -> dict:
         _validate_memory_create(payload)
     elif verb == "memory_revise":
         _validate_memory_revise(payload)
+    elif verb == "work_answer":
+        _validate_work_answer(payload)
 
     line_id = record.get("line_id")
     if not isinstance(line_id, str) or not line_id.strip():
@@ -383,6 +393,31 @@ def _validate_memory_revise(payload: dict) -> None:
             message="memory_revise requires `expected_version`, the version the change was made against",
             remediation=("Send the item's `version` as an integer. Without it a line sent late "
                          "would overwrite whatever changed since it was written."),
+        )
+
+
+def _validate_work_answer(payload: dict) -> None:
+    """The shape only; length, options and who may answer are the hub's."""
+    allowed = ("itemId", *WORK_ANSWER_KEYS)
+    unknown = sorted(set(payload) - set(allowed))
+    if unknown:
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message=f"work_answer payload has unknown key(s) {unknown}",
+            remediation=f"The payload's keys are {list(allowed)}; the drainer's signature is who answered.",
+        )
+    item_id = payload.get("itemId")
+    if not isinstance(item_id, str) or not _ITEM_ID.fullmatch(item_id):
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message="work_answer requires `itemId`, the id of the item to answer",
+            remediation="Send the id as the hub gave it.",
+        )
+    if not isinstance(payload.get("text"), str) or not payload["text"].strip():
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message="work_answer requires `text`, what you are answering",
+            remediation="Send a non-empty string.",
         )
 
 
@@ -798,6 +833,14 @@ def registry_publisher(registry) -> Callable[[dict], dict]:
                 payload["item_id"],
                 payload["expected_version"],
                 {k: payload[k] for k in MEMORY_REVISE_KEYS if k in payload},
+                agent_label=label,
+                idempotency_key=record["line_id"],
+            )
+        if verb == "work_answer":
+            return registry.work_answer(
+                payload["itemId"],
+                payload["text"],
+                option=payload.get("option"),
                 agent_label=label,
                 idempotency_key=record["line_id"],
             )
