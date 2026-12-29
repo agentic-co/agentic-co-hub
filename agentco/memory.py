@@ -499,12 +499,15 @@ class MemoryStore:
         return item
 
     def list(self, clearance: Clearance, *, layer: Optional[str] = None, kind: Optional[str] = None,
-             include_retired: bool = False, include_cold: bool = False) -> list[MemoryItem]:
+             include_retired: bool = False, include_cold: bool = False,
+             tags: Sequence[str] = ()) -> list[MemoryItem]:
         """The cleared subset, filtered. The wall is applied FIRST — the filters
         and any ranking a caller adds only ever see what it let through.
 
         Cold items (ADR 0006 §4) are kept and auditable but not offered by
-        default: `include_cold` is how a demand pull finds them."""
+        default: `include_cold` is how a demand pull finds them. `tags` keeps the
+        items carrying every one of them, matched exactly."""
+        wanted = set(tags)
         out = []
         cold = set() if include_cold else {i for i, st in self._states().items() if st.cold and not st.pinned}
         for item in self._all():
@@ -518,11 +521,13 @@ class MemoryStore:
                 continue
             if kind is not None and item.kind != kind:
                 continue
+            if not wanted <= set(item.tags):
+                continue
             out.append(item)
         return sorted(out, key=lambda i: i.item_id)
 
     def search(self, clearance: Clearance, query: str, *, limit: int = 50,
-               include_cold: bool = False) -> list[MemoryItem]:
+               include_cold: bool = False, tags: Sequence[str] = ()) -> list[MemoryItem]:
         """Items whose title, body or tags contain every word of `query`,
         case-insensitively, ranked by how many times they match.
 
@@ -536,7 +541,7 @@ class MemoryStore:
         if not words:
             return []
         scored = []
-        for item in self.list(clearance, include_cold=include_cold):
+        for item in self.list(clearance, include_cold=include_cold, tags=tags):
             text = " ".join([item.title, item.body, *item.tags]).lower()
             if all(w in text for w in words):
                 scored.append((-sum(text.count(w) for w in words), item.item_id, item))

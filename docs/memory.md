@@ -58,11 +58,17 @@ This hub's id is `AGENTCO_HUB_ID` (default `local`).
 | Route | Who |
 |---|---|
 | `POST /memory` `{label, layer, title, body, provenance, kind?, tags?, applies_to?, idempotencyKey?}` (`idempotencyKey` is optional) | any actor cleared for the label |
-| `GET /memory?layer=&kind=&retired=1` | returns only what the caller is cleared for |
+| `GET /memory?layer=&kind=&tag=&retired=1` | returns only what the caller is cleared for |
 | `GET /memory/{id}`, `GET /memory/{id}/history` | same; an item you are not cleared for answers exactly like one that does not exist (`memory_unknown`, 404) |
 | `POST /memory/{id}/revise` `{fields…, expected_version?, idempotencyKey?}` | cleared actor; authoritative items only (`replica_read_only` otherwise) |
 | `POST /memory/{id}/pin` `{pinned?, review_by}` | declared human only |
 | `POST /memory/{id}/retire` | declared human only |
+
+`tag=` works on `GET /memory` and `GET /memory/search`. Repeat it to require several tags
+(`?tag=export&tag=retry`); all must be on the item, matched exactly and case-sensitively as
+stored. It runs after the clearance wall and before search ranking and its limit, so it only
+narrows. An empty `tag=` matches nothing. `/memory/search` still needs `q`. A hub from before
+this filter ignores `tag=` and returns the unfiltered list.
 
 ### Clearance (`agentco/clearance.py`)
 
