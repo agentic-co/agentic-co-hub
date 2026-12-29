@@ -1809,7 +1809,7 @@ def create_app(
 
     @app.get("/memory")
     async def get_memory_list(request: Request) -> JSONResponse:
-        """The items you are cleared for, optionally by `?layer=` / `?kind=`."""
+        """The items you are cleared for, optionally by `?layer=` / `?kind=` / `?tag=`."""
 
         def work(actor: str, payload: dict) -> dict:
             params = request.query_params
@@ -1817,6 +1817,7 @@ def create_app(
                 _walls().effective(actor), layer=params.get("layer"), kind=params.get("kind"),
                 include_retired=params.get("retired") in ("1", "true"),
                 include_cold=params.get("cold") in ("1", "true"),
+                tags=params.getlist("tag"),
             )
             return {"state": "accepted", "items": [_memory_view(i) for i in items], "count": len(items)}
 
@@ -1828,7 +1829,8 @@ def create_app(
 
         def work(actor: str, payload: dict) -> dict:
             items = _mem().search(_walls().effective(actor), request.query_params.get("q") or "",
-                                  include_cold=request.query_params.get("cold") in ("1", "true"))
+                                  include_cold=request.query_params.get("cold") in ("1", "true"),
+                                  tags=request.query_params.getlist("tag"))
             return {"state": "accepted", "items": [_memory_view(i) for i in items], "count": len(items)}
 
         return await _handle(request, "memory_search", work)

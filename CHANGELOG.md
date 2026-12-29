@@ -18,6 +18,9 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: `tag=` on `GET /memory` and `/memory/search`
+
+Repeatable; every tag must be on the item, matched exactly. It narrows what the caller is cleared for and nothing else. Experimental with the rest of `/memory`.
 ### Added: an assignee can answer an item without closing it
 
 `POST /work/{id}/answer` `{text, option?, idempotencyKey?}` and the `work_answer` outbox verb. The answer is appended to `metadata.answers`, `metadata.answered_at` is stamped, and the item stays as it was. View rows carry `answers` and `answeredAt`; the feed carries a new kind, `WorkAnswered`. No migration. `metadata.answers`, `answered_at` and `answer_keys` are now reserved: filing an item that sets one is refused `metadata_reserved`.
