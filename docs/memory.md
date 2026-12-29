@@ -60,7 +60,7 @@ This hub's id is `AGENTCO_HUB_ID` (default `local`).
 | `POST /memory` `{label, layer, title, body, provenance, kind?, tags?, applies_to?, idempotencyKey?}` (`idempotencyKey` is optional) | any actor cleared for the label |
 | `GET /memory?layer=&kind=&retired=1` | returns only what the caller is cleared for |
 | `GET /memory/{id}`, `GET /memory/{id}/history` | same; an item you are not cleared for answers exactly like one that does not exist (`memory_unknown`, 404) |
-| `POST /memory/{id}/revise` `{fields…, expected_version?}` | cleared actor; authoritative items only (`replica_read_only` otherwise) |
+| `POST /memory/{id}/revise` `{fields…, expected_version?, idempotencyKey?}` | cleared actor; authoritative items only (`replica_read_only` otherwise) |
 | `POST /memory/{id}/pin` `{pinned?, review_by}` | declared human only |
 | `POST /memory/{id}/retire` | declared human only |
 
@@ -194,7 +194,7 @@ its clearance (`{"kofi": {"secret": "...", "clearance": {"acme": "internal"}, "s
   turning spaces on changes no reader's view until an actor is given a space.
 - **Replicas** from another hub land at the root, because another hub's paths mean nothing here.
 
-## Built: the outbox verb `memory_create`
+## Built: the outbox verbs `memory_create` and `memory_revise`
 
 This verb is on `main` and ships in 1.0.0 (it was first planned for 1.1 and merged early; it is additive, and it is
 experimental like the rest of `/memory`).
@@ -209,14 +209,18 @@ pipeline of ADR 0006 section 3 (blind validator, aggregate check, batch approval
 built, so nothing holds an item for review: whoever holds a credential cleared for a label can
 put an item at it, through the outbox exactly as through HTTP.
 
-**One intake.** The drainer publishes through the same signed `POST /memory` route, and the hub
-has no separate code path for the outbox verb: it writes memory only through what `POST /memory`
-goes through. The planned review step for memory intake (ADR 0006 section 3, roadmap "Version 1.1", not built)
-therefore has two entry paths to cover, the HTTP route and the outbox verb, and covers both by
-sitting on that one intake. Nothing on the hub side may write memory for the outbox verb around it.
+`memory_revise` ([`outbox.md`](outbox.md#memory_revise)) writes a new version of an item, under
+the same walls. It requires `expected_version`, and `POST /memory/{id}/revise` takes the same
+optional `idempotencyKey`, so a replayed line bumps the version once.
+
+**One intake.** The drainer publishes through the same signed `POST /memory` and
+`POST /memory/{id}/revise` routes, and the hub has no separate code path for the outbox verbs: it
+writes memory only through what those routes go through. The planned review step for memory intake (ADR 0006 section 3, roadmap "Version 1.1", not built)
+therefore has two entry paths to cover, HTTP and the outbox, and covers both by sitting on that
+one intake. Nothing on the hub side may write memory for an outbox verb around it.
 
 `/memory` stays experimental and off by default (`AGENTCO_MEMORY=on`), and it remains outside the
-1.0 wire promise; the verb inherits all three.
+1.0 wire promise; the verbs inherit all three.
 
 ## Not built yet
 

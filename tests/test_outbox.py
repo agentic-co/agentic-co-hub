@@ -91,6 +91,8 @@ def test_the_push_set_carries_reports_and_not_filings():
         # A memory item, written under the drainer's credential, label and
         # clearance. Adds to shared knowledge; puts nothing in anyone's queue.
         "memory_create",
+        # A new version of one, under the same credential and walls.
+        "memory_revise",
     }
 
 

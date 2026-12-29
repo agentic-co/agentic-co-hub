@@ -92,7 +92,7 @@ VERBS = (
 #: Push verbs the scenarios do not exercise, by decision (see `CARRIES`). Reason:
 #: shared memory is outside the 1.0 wire promise (ADR 0011) and is a store the
 #: conformance core does not have.
-OUTSIDE_CONFORMANCE: frozenset[str] = frozenset({"memory_create"})
+OUTSIDE_CONFORMANCE: frozenset[str] = frozenset({"memory_create", "memory_revise"})
 
 #: What each transport carries, as the ladder documents it. HTTP carries every
 #: verb; MCP the fourteen-tool roster (ADR 0004 option C: `sop_run` and
@@ -116,7 +116,7 @@ CARRIES: dict[str, frozenset[str]] = {
         "work_create", "work_pull", "work_report", "attest", "adjudicate",
         "sop_revise", "sop_activate", "sop_run",
     }),
-    # `memory_create` is the one push verb outside the suite. The scenarios'
+    # The two memory verbs are the push verbs outside the suite. The scenarios'
     # core is the work queue plus the SOP library; shared memory is a third
     # store, off by default and outside the 1.0 wire promise (ADR 0011), and
     # conforming it would mean growing the core and `photograph()` first. It is

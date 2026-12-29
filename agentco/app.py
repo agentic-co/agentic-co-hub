@@ -223,7 +223,8 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
     ("POST", "/memory/{item_id}/space"): wire.strict(
         ("to", "expected_version"), "the space an item moves to and the version it was read at"),
     ("POST", "/memory/{item_id}/revise"): wire.strict(
-        ("title", "body", "kind", "tags", "applies_to", "provenance", "expected_version"),
+        ("title", "body", "kind", "tags", "applies_to", "provenance", "expected_version",
+         "idempotencyKey"),
         "an item's content and the version it was read at"),
     ("POST", "/memory/{item_id}/pin"): wire.strict(
         ("pinned", "review_by", "expected_version"), "the pinned class and its calendar review"),
@@ -1941,10 +1942,18 @@ def create_app(
     @app.post("/memory/{item_id}/revise")
     async def post_memory_revise(item_id: str, request: Request) -> JSONResponse:
         def work(actor: str, payload: dict) -> dict:
-            changes = {k: v for k, v in payload.items() if k not in ("expected_version", "agentLabel")}
-            item = _mem().revise(item_id, actor=actor, clearance=_walls().effective(actor),
-                                 expected_version=_optional_version(payload), **changes)
-            return {"state": "accepted", "item": _memory_view(item)}
+            changes = {k: v for k, v in payload.items()
+                       if k not in ("expected_version", "agentLabel", "idempotencyKey")}
+
+            def revise() -> dict:
+                item = _mem().revise(item_id, actor=actor, clearance=_walls().effective(actor),
+                                     expected_version=_optional_version(payload), **changes)
+                return {"state": "accepted", "item": _memory_view(item)}
+
+            # As on `POST /memory`: a replayed outbox line gets the recorded
+            # version back rather than a second bump or a stale-version refusal.
+            return idempotency.once(conn, actor, "memory_revise",
+                                    idempotency.clean(pl.opt_str(payload, "idempotencyKey")), revise)
 
         return await _handle(request, "memory_revise", work)
 

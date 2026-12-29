@@ -57,7 +57,7 @@ would only reject later, at a point where the caller has no chance to react.
 ## The push set — and what is deliberately not in it
 
 ```python
-PUSH_VERBS = ("claim_scope", "release_scope", "snapshot", "work_report", "attest", "adjudicate", "sop_revise", "sop_activate", "memory_create")
+PUSH_VERBS = ("claim_scope", "release_scope", "snapshot", "work_report", "attest", "adjudicate", "sop_revise", "sop_activate", "memory_create", "memory_revise")
 ```
 
 **Any tool may push. No tool may file through the outbox.** `work_create` is not in the push
@@ -136,6 +136,36 @@ proposal: the review pipeline of ADR 0006 section 3 (blind validator, aggregate 
 approval) is not built, so nothing holds an item for review. The verb is outside the conformance
 scenarios (`OUTSIDE_CONFORMANCE` in `agentco/conformance.py`), as shared memory is outside the 1.0
 wire promise; `tests/test_outbox_memory.py` covers it end to end.
+
+### `memory_revise`
+
+> Experimental with the rest of `/memory`, and outside the 1.0 wire promise.
+
+Writes a new version of an item the hub already holds, through `POST /memory/{id}/revise`.
+
+| Payload key | Required | Meaning |
+|---|---|---|
+| `item_id` | yes | the item, as the hub named it; it goes in the route's path |
+| `expected_version` | **yes** | an integer: the `version` the change was made against |
+| `title`, `body`, `kind`, `tags`, `applies_to`, `provenance` | at least one | as `POST /memory/{id}/revise` takes them |
+
+```json
+{"line_id":"ob_8c40e1b2a9d35f06","at":"2026-11-13T10:02:11+00:00","verb":"memory_revise","payload":{"item_id":"mem-3f9c1a2b7e4d","expected_version":1,"body":"A stalled export resumes after two retries."},"agent_label":"cursor"}
+```
+
+The route allows `expected_version` to be left out; the outbox does not, because a line is sent
+some time after it is written. The outbox also refuses a payload naming who wrote it and any key
+outside the table (so `label`, `layer` and `space` cannot be sent; a revision cannot change them).
+
+A delivered line's receipt is `published` with `item_id` and the new `version`. These are final
+(`refused`, with the hub's `code` and message, never retried): a version that has moved
+(`work_conflict`, 409), an id that does not exist or that the signing credential is not cleared
+for (`memory_unknown`, 404, the same answer for both), fields the hub will not take
+(`memory_invalid`, 400), and `memory_disabled`. A hub that did not answer leaves the line queued.
+
+The line id is sent as `idempotencyKey`, so a replayed line returns the recorded version. The key
+is recorded just after the write; a drainer that dies in between replays into `work_conflict`,
+because `expected_version` is then one behind, so the item still moves once.
 
 The reserved list is empty today and stays as the mechanism: a line using a
 still-reserved verb gets a refusal that says "not yet", distinct from the
@@ -267,10 +297,10 @@ Every verb the hub could otherwise act on twice passes its own `line_id` as the
 idempotency key (`idempotencyKey` on the wire) so that a repeat costs nothing: the
 registry recognizes it and returns the recorded outcome instead of acting again.
 That is `claim_scope`, `snapshot`, `work_report`, `attest`, `adjudicate`,
-`sop_revise`, `sop_activate` and `memory_create`; `release_scope` is idempotent by state (a second
+`sop_revise`, `sop_activate`, `memory_create` and `memory_revise`; `release_scope` is idempotent by state (a second
 release answers `duplicate`). A key is scoped to the actor that sent it. For
 `claim_scope` and `snapshot` the key commits in the same transaction as the write;
-for the SOP verbs and `memory_create` it is recorded right after, which narrows the window without
+for the SOP verbs and the memory verbs it is recorded right after, which narrows the window without
 closing it across a file-backed SOP or memory store.
 
 The alternative — truncate first, publish second — was rejected because it

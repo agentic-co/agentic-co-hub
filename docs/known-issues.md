@@ -82,6 +82,8 @@ quarantining them.
   key. A crash between the two, or two concurrent sends of one key, can write the item twice. This
   is the same behaviour as `sop_revise` and `sop_activate` (see `agentco/idempotency.py`, `once`).
   The outbox's line id is the key, so the exposure is a drainer that dies in that window.
+  `POST /memory/{id}/revise` records its key the same way; there `expected_version`, which the
+  outbox requires, turns the replay into a `work_conflict` refusal instead of a second version.
 
 ## Fixed: the last strict-xfail tests (2026-11-09)
 
