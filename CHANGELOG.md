@@ -18,6 +18,10 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Fixed: memory writes on the SQLite backend no longer fail with `database is locked`
+
+With the store and the registry in one SQLite file (`AGENTCO_DB`), creating, revising, pinning, moving, retiring or replicating a memory item waited out the busy timeout and failed. `MemoryChanged` is now put on the feed after the write commits, and a failed announcement is logged without failing the write.
+
 ### Fixed: a decision filed by a runtime or an umbrella surfaces in the ritual view
 
 `metadata.work_kind: decision` (what the runtime's work sync and `umbrella file` stamp, ADR 0019) now marks a decision in `GET /views/ritual`, as `metadata.kind` and the tags already did (ADR 0018). Before, such an item sat in `open` and never in `needsDecision`.

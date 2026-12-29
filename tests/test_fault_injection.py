@@ -303,13 +303,16 @@ def test_an_item_write_failing_after_its_audit_row_leaves_history_true(store):
     assert store.history(item.item_id, ACME)[-1]["record"]["body"] == "Retry twice, really."
 
 
-def test_a_failing_announcement_never_separates_an_item_from_its_audit_row(store):
-    """The feed announcement is the last step. Whichever side of the commit a
-    backend puts it on (JSONL: after both writes; SQL: inside the transaction, so
-    the whole create rolls back), the item and its audit row stay together."""
+def test_a_failing_announcement_never_separates_an_item_from_its_audit_row(store, backend):
+    """The feed announcement is the last step, after both writes. JSONL lets the
+    error reach the caller; SQL announces after COMMIT, so it logs it and the
+    create succeeds. Either way the item and its audit row stay together."""
     store.announce = boom
-    with pytest.raises(RuntimeError, match="injected fault"):
-        lesson(store)
+    if backend == "jsonl":
+        with pytest.raises(RuntimeError, match="injected fault"):
+            lesson(store)
+    else:
+        assert audit_versions(store, lesson(store).item_id) == [1]
     store.announce = None
 
     assert_every_item_is_audited(store)
