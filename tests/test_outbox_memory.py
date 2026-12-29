@@ -460,5 +460,5 @@ def test_the_conformance_carve_out_is_exactly_the_memory_verbs():
     carve-out is left behind."""
     from agentco.conformance import CARRIES, OUTSIDE_CONFORMANCE
 
-    assert OUTSIDE_CONFORMANCE == {VERB, REVISE}
-    assert set(CARRIES["outbox"]) == set(PUSH_VERBS) - {VERB, REVISE}
+    assert OUTSIDE_CONFORMANCE == {VERB, REVISE, "work_answer"}
+    assert set(CARRIES["outbox"]) == set(PUSH_VERBS) - {VERB, REVISE, "work_answer"}

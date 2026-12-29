@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from agentco import verifiers
-from agentco.work import TERMINAL, Queue, WorkItem, WorkStatus, _parse
+from agentco.work import ANSWER_MAX_CHARS, TERMINAL, Queue, WorkItem, WorkStatus, _parse
 
 
 def _age_seconds(item: WorkItem, at: datetime) -> int:
@@ -35,6 +35,33 @@ def _age_seconds(item: WorkItem, at: datetime) -> int:
     if created is None:
         return 0
     return max(0, int((at - created).total_seconds()))
+
+
+#: Answers a view row carries, newest last. The item itself holds them all.
+ANSWERS_SHOWN = 10
+
+
+def _answers(value: object) -> list[dict]:
+    """`metadata.answers` rebuilt from the whitelist, each text on one line."""
+    out = []
+    for raw in value if isinstance(value, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        option = raw.get("option")
+        out.append({"text": _flat(raw.get("text"), ANSWER_MAX_CHARS),
+                    "option": _flat(option, LABEL_MAX) if isinstance(option, str) else None,
+                    "by": _flat(raw.get("by"), LABEL_MAX), "at": _flat(raw.get("at"), SINCE_MAX_CHARS)})
+    return out[-ANSWERS_SHOWN:]
+
+
+def _answered(answers: object, at: object) -> dict:
+    return {"answers": _answers(answers),
+            "answeredAt": _flat(at, SINCE_MAX_CHARS) if isinstance(at, str) else None}
+
+
+def _answered_item(item: WorkItem) -> dict:
+    meta = item.metadata if isinstance(item.metadata, dict) else {}
+    return _answered(meta.get("answers"), meta.get("answered_at"))
 
 
 def _row(item: WorkItem, at: datetime) -> dict:
@@ -46,6 +73,7 @@ def _row(item: WorkItem, at: datetime) -> dict:
         "title": item.title,
         "status": item.status.value,
         "ageSeconds": _age_seconds(item, at),
+        **_answered_item(item),
     }
 
 
@@ -132,7 +160,7 @@ def _options(value: object) -> list[dict]:
     return out[:OPTIONS_MAX]
 
 
-def _is_decision(item: WorkItem) -> bool:
+def is_decision(item: WorkItem) -> bool:
     meta = item.metadata if isinstance(item.metadata, dict) else {}
     tags = meta.get("tags")
     # `work_kind` is what the runtime's work sync and `umbrella file` stamp (ADR 0019); `kind` is
@@ -169,12 +197,12 @@ def ritual(queue: Queue, *, viewer: str, since: datetime, now: Optional[datetime
             stamp = _parse(item.updated_at)
             if stamp is not None and stamp >= since:
                 closed.append((stamp, item))
-        elif _is_decision(item):
+        elif is_decision(item):
             decisions.append(item)
     decisions.sort(key=lambda i: _age_seconds(i, at), reverse=True)
     closed.sort(key=lambda pair: pair[0], reverse=True)
     done_rows = [{"id": i.id, "ref": i.natural_key or i.id, "title": _flat(i.title, TITLE_MAX),
-                  "status": i.status.value, "closedAt": i.updated_at} for _, i in closed[:DONE_MAX]]
+                  "status": i.status.value, "closedAt": i.updated_at, **_answered_item(i)} for _, i in closed[:DONE_MAX]]
     return {
         "viewer": viewer,
         "since": since.isoformat(),
@@ -203,6 +231,7 @@ def _scrub_row(r: dict, closed: bool = False) -> dict:
         out["closedAt"] = _flat(r.get("closedAt"), SINCE_MAX_CHARS)
     else:
         out["ageSeconds"] = _int(r.get("ageSeconds"))
+    out.update(_answered(r.get("answers"), r.get("answeredAt")))
     return out
 
 

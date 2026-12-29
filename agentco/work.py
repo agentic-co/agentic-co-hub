@@ -203,6 +203,12 @@ TERMINAL = (WorkStatus.DONE, WorkStatus.FAILED)
 #: What an assignee may answer an item filed for them with (`Queue.settle`).
 SETTLE_OUTCOMES = ("done", "declined", "snoozed")
 
+#: Bounds on what an assignee writes on an open item (`Queue.answer`). The count
+#: is a backstop against a looping client, not a budget: a full item refuses
+#: rather than dropping an earlier answer.
+ANSWER_MAX_CHARS = 2000
+ANSWERS_MAX = 50
+
 # Outcomes already recorded. Reporting over any of these would replace a
 # recorded outcome with a later opinion of it — and for the two verify states
 # specifically, it would also let a worker walk its own item out of a failed
@@ -437,6 +443,9 @@ RESERVED_METADATA_KEYS = frozenset({
     FILED_BY_KEY,
     # Written only by `Queue.settle`: who answered an item and when.
     "resolved_by", "resolved_at",
+    # Written only by `Queue.answer`: the answers, when the latest was given,
+    # and the (actor, idempotency key) pairs already recorded.
+    "answers", "answered_at", "answer_keys",
     "verifies", "claims", "lease_report", "verify_parked_at", "verify_resolution",
     "verify_history", "verify_escalated", "verify_quarantined", "verify_retry",
     "verify_verdict", "natural_key_conflict",
@@ -1321,6 +1330,30 @@ def build_item(
         metadata={**dict(metadata or {}), **({FILED_BY_KEY: filed_by} if filed_by else {})},
         verify=gate,
     )
+
+
+def _answer_invalid(message: str) -> Refusal:
+    return Refusal(code="answer_invalid", message=message,
+                   remediation="Correct the field and send it again; nothing was stored.",
+                   http_status=400)
+
+
+def answered_with(item: "WorkItem", actor: str, key: Optional[str]) -> bool:
+    """Whether `actor` already recorded an answer on `item` under `key`."""
+    return key is not None and [actor, key] in ((item.metadata or {}).get("answer_keys") or [])
+
+
+def _option_labels(item: "WorkItem") -> set:
+    """The labels an answer may name: a decision item's options, as stored and as
+    the views show them (flattened and capped)."""
+    from agentco import views  # views imports this module
+
+    if not views.is_decision(item):
+        return set()
+    raw = (item.metadata or {}).get("options")
+    stored = {o.get("label") for o in raw if isinstance(o, dict)} if isinstance(raw, list) else set()
+    shown = {o["label"] for o in views._options(raw)}
+    return {label for label in stored | shown if isinstance(label, str) and label}
 
 
 class Queue:
@@ -3319,6 +3352,93 @@ class Queue:
             return {"metadata": metadata}
 
         return self._mutate(item_id, answer)
+
+    def answer(
+        self,
+        item_id: str,
+        text: object,
+        *,
+        by: str,
+        assignee: str,
+        option: object = None,
+        key: Optional[str] = None,
+    ) -> Optional[WorkItem]:
+        """The assignee writes an answer on an item, which stays as it was.
+
+        Appends `{text, option, by, at}` to `metadata.answers` and stamps
+        `metadata.answered_at`. Status, assignee, lease and gate are untouched:
+        an answer is something said about the work, never a way to close it.
+        `assignee` is who the caller read the item as assigned to, compared
+        again under the lock as in `settle`. A settled item is refused as
+        `settle` refuses it. `option` names one of a decision item's
+        `metadata.options`. A `key` this actor already used on this item
+        returns the item unchanged.
+        """
+        if not isinstance(text, str) or not text.strip() or len(text) > ANSWER_MAX_CHARS:
+            raise _answer_invalid(f"'text' must be 1 to {ANSWER_MAX_CHARS} characters")
+        if option is not None and not isinstance(option, str):
+            raise _answer_invalid("'option' must be the label of one of the item's options")
+
+        class Replayed(Exception):
+            def __init__(self, item: WorkItem):
+                self.item = item
+
+        def record(item: WorkItem) -> dict:
+            if answered_with(item, by, key):
+                raise Replayed(item)  # aborts the write: a replay changes nothing
+            if item.assigned_agent != assignee:
+                raise Refusal(
+                    code="not_the_assignee",
+                    message=f"{item_id} is no longer assigned to {assignee!r}",
+                    remediation="Read the item again; it was reassigned while you were answering.",
+                    http_status=409,
+                )
+            if item.status in SETTLED:
+                raise LeaseError(f"refusing to answer {item_id}: it is already {item.status.value}.")
+            metadata = dict(item.metadata or {})
+            answers = list(metadata.get("answers") or [])
+            if len(answers) >= ANSWERS_MAX:
+                raise Refusal(
+                    code="answers_full",
+                    message=f"{item_id} already holds {ANSWERS_MAX} answers",
+                    remediation="Settle the item, or file a new one for the next question.",
+                    http_status=409,
+                )
+            if option is not None and option not in _option_labels(item):
+                raise _answer_invalid(f"{option!r} is not an option of {item_id}")
+            stamp = _iso(_now())
+            metadata["answers"] = [*answers, {"text": text, "option": option, "by": by, "at": stamp}]
+            metadata["answered_at"] = stamp
+            if key is not None:
+                metadata["answer_keys"] = [*list(metadata.get("answer_keys") or []), [by, key]]
+            return {"metadata": metadata}
+
+        try:
+            item = self._mutate(item_id, record)
+        except Replayed as replay:
+            return replay.item
+        if item is not None:
+            self._announced_answered(item, by)
+        return item
+
+    def _announced_answered(self, item: "WorkItem", by: str) -> None:
+        """Say on the feed that an item was answered: a pointer, never the text.
+
+        Runs after the write has committed and never fails it."""
+        if self.announce is None:
+            return
+        try:
+            self.announce("WorkAnswered", by, {
+                "itemId": item.id,
+                "assignedAgent": item.assigned_agent,
+                "answeredAt": (item.metadata or {}).get("answered_at"),
+            })
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"agentco: WorkAnswered for {item.id!r} was NOT announced on the "
+                f"feed: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
 
     def resolve_by_default(
         self,
