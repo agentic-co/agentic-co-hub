@@ -79,6 +79,22 @@ Body `{"outcome": "done" | "declined" | "snoozed", "result"?, "until"?}`. Verb `
 
 This is the smallest verb that makes the human half of the lifecycle exist on the hub. It adds no status.
 
+### 2a. The assignee answers without settling: `POST /work/{id}/answer`
+
+Added after section 2: `done`, `declined` and `snoozed` could not say anything without also moving
+or parking the item. Body `{"text", "option"?, "idempotencyKey"?}`. Verb `work_answer`.
+
+- **The same authority as `/resolve`.** The signer's party owns the assignee.
+- **Nothing about the item's state changes.** `{text, option, by, at}` is appended to
+  `metadata.answers` and `metadata.answered_at` is stamped. Readers tell an answered item from an
+  unanswered one by `answered_at`. View rows carry `answers` (the last 10) and `answeredAt`.
+- **A settled item is refused** (`work_conflict`, 409), as `/resolve` refuses it. A leased item is
+  not: an answer takes nothing from its holder.
+- `text` is 1 to 2000 characters and `option`, when sent, is one of a decision item's
+  `metadata.options` labels (`answer_invalid`, 400). An item holds 50 answers (`answers_full`, 409).
+- The feed gets `WorkAnswered` with the item's id, assignee and time, never the text.
+- `answers`, `answered_at` and `answer_keys` are plane-owned metadata keys.
+
 ### 3. An umbrella sends a decision down as a work item
 
 [`0017`](0017-umbrella-hubs.md) says "writes go to the member through the ordinary routes, by a credential the

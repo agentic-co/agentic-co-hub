@@ -99,6 +99,7 @@ from agentco.stores import (  # noqa: F401
     resolve_registry_db,
 )
 from agentco.work import (
+    answered_with,
     DEFAULT_LEASE_TTL_S,
     CapabilityError,
     DecompositionError,
@@ -178,6 +179,8 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
         "the fence, the idempotency key and the attestation"),
     ("POST", "/work/{item_id}/resolve"): wire.strict(
         ("outcome", "result", "until"), "the outcome an assignee settles an item with"),
+    ("POST", "/work/{item_id}/answer"): wire.strict(
+        ("text", "option", "idempotencyKey"), "what an assignee said, and the key that makes a retry one answer"),
     ("POST", "/work/{item_id}/adjudicate"): wire.strict(
         ("verdict", "evidence", "idempotencyKey"), "the adjudication record and its idempotency key",
         refused_by_name=("adjudicator", "by")),
@@ -1047,6 +1050,43 @@ def create_app(
             return {"state": "accepted", "item": json.loads(settled.to_json())}
 
         return await _handle(request, "work_resolve", work)
+
+    @app.post("/work/{item_id}/answer")
+    async def post_work_answer(item_id: str, request: Request) -> JSONResponse:
+        """The assignee writes an answer on an open item, which stays open.
+
+        The same authority as `/resolve`: the signature, and the signer's party
+        owning the item's assignee.
+        """
+
+        def work(actor: str, payload: dict) -> dict:
+            item = queue.get(item_id)
+            if item is None:
+                raise unknown_item(item_id, "answer")
+            key = idempotency.clean(pl.opt_str(payload, "idempotencyKey"))
+            # Before the authority check: a replayed outbox line is still the
+            # recorded answer after the item has moved on.
+            if not answered_with(item, actor, key):
+                identities = auth.load_identities()
+                if not authz.party_owns(auth.owner_of(actor, identities) or actor, item.assigned_agent, identities):
+                    raise Refusal(
+                        code="not_the_assignee",
+                        message=f"{actor!r} does not answer for the assignee of {item_id}",
+                        remediation="Sign as the assignee, or as a credential the key table says the assignee owns.",
+                        http_status=403,
+                    )
+                try:
+                    item = queue.answer(
+                        item_id, payload.get("text"), by=actor, assignee=item.assigned_agent or "",
+                        option=payload.get("option"), key=key,
+                    )
+                except (WorkError, ValueError) as exc:
+                    raise _work_refusal(exc) from exc
+                if item is None:
+                    raise unknown_item(item_id, "answer")
+            return {"state": "accepted", "item": json.loads(item.to_json())}
+
+        return await _handle(request, "work_answer", work)
 
     @app.post("/work/pull")
     async def post_work_pull(request: Request) -> JSONResponse:

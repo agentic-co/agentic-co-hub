@@ -107,6 +107,9 @@ KINDS = (
     # this can repeat for one item id. Harmless by construction: no clock starts
     # on it, unlike `WorkParked`, so a repeat cannot restart one.
     "WorkFiled",
+    # `WorkAnswered` — an assignee wrote an answer on an open item. It carries
+    # the item's id, assignee and time, never the text: a reader follows the id.
+    "WorkAnswered",
     # ------------------------------------------------------------------ #
     # ASOP v3.6 chain records (agentco/chains.py). A harness running a chain
     # needs to know when the manifest it resolves from has moved — that is an

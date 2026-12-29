@@ -57,7 +57,7 @@ would only reject later, at a point where the caller has no chance to react.
 ## The push set — and what is deliberately not in it
 
 ```python
-PUSH_VERBS = ("claim_scope", "release_scope", "snapshot", "work_report", "attest", "adjudicate", "sop_revise", "sop_activate", "memory_create", "memory_revise")
+PUSH_VERBS = ("claim_scope", "release_scope", "snapshot", "work_report", "attest", "adjudicate", "sop_revise", "sop_activate", "memory_create", "memory_revise", "work_answer")
 ```
 
 **Any tool may push. No tool may file through the outbox.** `work_create` is not in the push
@@ -166,6 +166,26 @@ for (`memory_unknown`, 404, the same answer for both), fields the hub will not t
 The line id is sent as `idempotencyKey`, so a replayed line returns the recorded version. The key
 is recorded just after the write; a drainer that dies in between replays into `work_conflict`,
 because `expected_version` is then one behind, so the item still moves once.
+
+### `work_answer`
+
+An assignee's answer on an open item, through `POST /work/{id}/answer`. It belongs to the work
+class of [ADR 0013](decisions/0013-harness-pull-work-push-events.md) section 3.6.
+
+| Payload key | Required | Meaning |
+|---|---|---|
+| `itemId` | yes | the item; it goes in the route's path |
+| `text` | yes | 1 to 2000 characters |
+| `option` | no | the label of one of a decision item's `metadata.options` |
+
+```json
+{"line_id":"ob_1a7c30d9e5b24f18","at":"2026-11-13T10:20:00+00:00","verb":"work_answer","payload":{"itemId":"w-0042","text":"Go with the first vendor.","option":"Vendor A"},"agent_label":"board"}
+```
+
+The drainer's signature is who answered, so its party must own the item's assignee. The line id is
+the `idempotencyKey` and is kept on the item, so a replayed line is one answer. A refusal is final;
+a hub that did not answer leaves the line queued. A hub older than this verb refuses the route and
+the line settles as `refused`, so upgrade the hub before the writers.
 
 The reserved list is empty today and stays as the mechanism: a line using a
 still-reserved verb gets a refusal that says "not yet", distinct from the
@@ -297,7 +317,7 @@ Every verb the hub could otherwise act on twice passes its own `line_id` as the
 idempotency key (`idempotencyKey` on the wire) so that a repeat costs nothing: the
 registry recognizes it and returns the recorded outcome instead of acting again.
 That is `claim_scope`, `snapshot`, `work_report`, `attest`, `adjudicate`,
-`sop_revise`, `sop_activate`, `memory_create` and `memory_revise`; `release_scope` is idempotent by state (a second
+`sop_revise`, `sop_activate`, `memory_create`, `memory_revise` and `work_answer`; `release_scope` is idempotent by state (a second
 release answers `duplicate`). A key is scoped to the actor that sent it. For
 `claim_scope` and `snapshot` the key commits in the same transaction as the write;
 for the SOP verbs and the memory verbs it is recorded right after, which narrows the window without

@@ -89,10 +89,12 @@ VERBS = (
     "sop_propose", "sop_outcomes", "run_get", "promote",
 )
 
-#: Push verbs the scenarios do not exercise, by decision (see `CARRIES`). Reason:
-#: shared memory is outside the 1.0 wire promise (ADR 0011) and is a store the
-#: conformance core does not have.
-OUTSIDE_CONFORMANCE: frozenset[str] = frozenset({"memory_create", "memory_revise"})
+#: Push verbs the scenarios do not exercise, by decision (see `CARRIES`). The
+#: memory verbs: shared memory is outside the 1.0 wire promise (ADR 0011) and is
+#: a store the conformance core does not have. `work_answer`: like the other
+#: person-side work verbs (`resolve`) it is one HTTP route, not a core verb; it
+#: is covered in `tests/test_work_answer.py`.
+OUTSIDE_CONFORMANCE: frozenset[str] = frozenset({"memory_create", "memory_revise", "work_answer"})
 
 #: What each transport carries, as the ladder documents it. HTTP carries every
 #: verb; MCP the fourteen-tool roster (ADR 0004 option C: `sop_run` and
