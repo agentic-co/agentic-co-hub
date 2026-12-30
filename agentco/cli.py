@@ -1055,12 +1055,17 @@ def cmd_lessons(args) -> int:
         view = entry["proposals"]
         print(f"{view['asopId']}: active v{view['activeVersion']}, latest v{view['latestVersion']} "
               f"({view['latestStatus']}); {view['pending']} adjudication(s) pending")
-        for e in view["revisions"]:
-            mark = f"→ v{e['proposedIn']}" if e["proposedIn"] else "pending"
-            print(f"  good  {e['itemId']} v{e['pinnedVersion']} step {e['step']} [{mark}] {e['evidence']}")
-        for e in view["rootCause"]:
-            mark = f"→ v{e['proposedIn']}" if e["proposedIn"] else "pending"
-            print(f"  bad   {e['itemId']} v{e['pinnedVersion']} step {e['step']} [{mark}] {e['evidence']}")
+        flagged = 0
+        for verdict, entries in (("good", view["revisions"]), ("bad ", view["rootCause"])):
+            for e in entries:
+                mark = f"→ v{e['proposedIn']}" if e["proposedIn"] else "pending"
+                warn = " [READS LIKE AN INSTRUCTION]" if e.get("readsLikeInstruction") else ""
+                flagged += bool(warn)
+                print(f"  {verdict}  {e['itemId']} v{e['pinnedVersion']} step {e['step']} [{mark}]{warn} {e['evidence']}")
+        if flagged:
+            print(f"  {flagged} entry(ies) read like an instruction to a model. A lesson is shown to "
+                  f"every later executor of its step: read these before activating a draft. "
+                  f"No flag does not mean safe.")
         for line in view["openProposals"]:
             print(f"  open proposal: {line}")
         if "drafted" in entry and entry["drafted"]:

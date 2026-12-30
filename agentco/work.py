@@ -54,8 +54,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
@@ -601,6 +603,48 @@ def executors_of(item: "WorkItem") -> list[str]:
     return found
 
 
+#: Longest adjudication evidence accepted. Evidence points; it does not paste.
+MAX_EVIDENCE_CHARS = 2000
+
+#: Shapes that read like an instruction to a model. A FLAG for the person who
+#: reviews a draft, never a filter: the list is easy to evade, so a clean scan
+#: says nothing, and nothing is accepted or refused on it.
+_INSTRUCTION_SHAPES = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"ignore (all |any )?(previous|prior|above) (instructions|prompts?)",
+        r"disregard (the |all )?(previous|prior|above|system)",
+        r"you are now\b",
+        r"system prompt",
+        r"new instructions?\s*:",
+        r"</?(system|assistant|tool)>",
+    )
+)
+
+
+def hidden_characters(text: str) -> list[str]:
+    """Code points in `text` that a person reading it would not see.
+
+    Controls (other than newline and tab), format characters such as
+    zero-width and bidirectional marks, Unicode tag characters, private-use
+    and unassigned code points.
+    """
+    found: list[str] = []
+    for ch in text:
+        if ch in "\n\t":
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cn"):
+            label = f"U+{ord(ch):04X}"
+            if label not in found:
+                found.append(label)
+    return found
+
+
+def reads_like_instruction(text: object) -> bool:
+    """Whether a stored line has the shape of an instruction. Review aid only."""
+    return isinstance(text, str) and any(p.search(text) for p in _INSTRUCTION_SHAPES)
+
+
 def adjudication_record(
     item: "WorkItem", verdict: object, evidence: object, adjudicator: object,
     *, humans: Optional[Iterable[str]] = None, adjudicators: Optional[Iterable[str]] = None,
@@ -652,6 +696,37 @@ def adjudication_record(
                 "location, a number. A tag without evidence is an opinion with "
                 "the plane's name on it, and the next version of the procedure "
                 "would be revised on it."
+            ),
+        )
+    # Evidence is replayed: a `bad` tag becomes a line of the step's
+    # `common_mistakes`, which every later executor of that step is shown. So
+    # it has to be text the person activating the draft can read in full.
+    hidden = hidden_characters(evidence)
+    if hidden:
+        raise Refusal(
+            code=ADJUDICATION_INVALID,
+            message=(
+                f"adjudication evidence carries {len(hidden)} character(s) a reader "
+                f"cannot see ({', '.join(hidden[:5])})"
+            ),
+            remediation=(
+                "Evidence becomes a lesson shown to every later executor of the "
+                "step, after a person reviews the draft. Zero-width, bidirectional, "
+                "tag and control characters are read by a model and not by that "
+                "person. Send the evidence as plain text."
+            ),
+        )
+    if len(evidence) > MAX_EVIDENCE_CHARS:
+        raise Refusal(
+            code=ADJUDICATION_INVALID,
+            message=(
+                f"adjudication evidence is {len(evidence)} characters; the limit is "
+                f"{MAX_EVIDENCE_CHARS}"
+            ),
+            remediation=(
+                "Point at what you looked at — a diff, a log line, a number — and "
+                "do not paste it. Evidence is replayed to every later executor of "
+                "the step, so a long paste is a long standing instruction."
             ),
         )
     executors = executors_of(item)
