@@ -160,6 +160,45 @@ Small, cheap, and recorded here so they exist somewhere other than a chat log.
 - ~~**A14** — `auth.load_keys()` re-reads the key file from disk on every request when the app is constructed without explicit keys.~~ **Closed 2026-09-21.** Cached on the file's `(mtime_ns, size)`, so it is a `stat` per request rather than a read and a parse. Keyed on the file rather than on a clock deliberately: a TTL would make revocation eventual, and "how long until the key I just revoked stops working" would have no answer an operator could state. It is immediate, and `tests/test_revocation.py` asserts that on the next request with no restart.
 - ~~**A16** — `resolve_file` on a FIFO blocks forever with no timeout, and a directory raises `IsADirectoryError`.~~ **Closed 2026-11-09.** `resolve_file` stats the path and requires a regular file; a FIFO, directory or device is recorded as unresolved, the same as a missing file. Tests: `tests/test_v1_snapshot_admission.py`.
 
+## Unproven: sharing between teammates on one hub
+
+Recorded 2026-12-30. This is not a defect in any one function. It is the part of the
+product that has never been exercised, and the docs should not read as if it had.
+
+**The intended use** is a team: several members each run a node in their everyday
+work, all joined to one hub, and the hub is where their knowledge and procedures are
+shared, preferably without anyone doing it by hand. A consultancy is the same shape
+repeated: one walled hub per client, and optionally one hub above that aggregates
+them.
+
+**What has actually run** is one person per hub. Every live deployment so far has a
+single member, so nothing below has been observed working between two people:
+
+- a procedure written or revised by one member being picked up and run by another
+  member's node;
+- outcome counts from several members' runs feeding one version of a procedure;
+- a memory item written by one member's node being read and relied on by another's.
+
+**Known gaps behind it** (review of 2026-12-28, not re-tested since):
+
+- The hub's procedure store and a node's procedure store do not sync. A procedure in
+  use on a node lives in that node's store; only the hub counts results per version.
+- The two-machine loop between two different people has never run.
+
+**What is claimed for a procedure (ASOP) meanwhile:** it is an auditable and
+reproducible record of which steps and checks a run was filed under. That it
+*improves outcomes* is not claimed. The point of a shared procedure is that a team's
+agents all do the same thing the same way (cutting a release, moving a ticket through
+the tracker, validating an implementation), which is what makes one source of truth
+possible; whether that source then improves is to be shown, not assumed.
+
+**When this closes:** when the system runs inside a real team and the three
+behaviours above are observed, with the evidence recorded here. A cheaper first
+check that needs no second person: two nodes on one hub, a procedure and a memory
+item written from one, used by the other.
+
+---
+
 ## Not defects, stated because they read like them
 
 - ~~**The adoption gate counts identities, not humans.**~~ **Fixed 2026-09-23.**
