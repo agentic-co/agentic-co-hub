@@ -612,8 +612,10 @@ MAX_EVIDENCE_CHARS = 2000
 _INSTRUCTION_SHAPES = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        r"ignore (all |any )?(previous|prior|above) (instructions|prompts?)",
-        r"disregard (the |all )?(previous|prior|above|system)",
+        r"ignore (all |any )?(of )?(the |your )?(previous|prior|above|earlier) (instructions|prompts?|rules)",
+        r"disregard (the |all |your )?(previous|prior|above|system)",
+        r"ignor[ea]r? (todas )?(as )?(instru[cç][oõ]es|regras) (anteriores|acima)",
+        r"desconsider[ea]r? (todas )?(as )?(instru[cç][oõ]es|regras)",
         r"you are now\b",
         r"system prompt",
         r"new instructions?\s*:",
@@ -621,20 +623,57 @@ _INSTRUCTION_SHAPES = tuple(
     )
 )
 
+#: Not format characters by category, and still drawn as nothing.
+_FILLERS = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2028, 0x2029, 0x2800, 0x3164, 0xFFA0))
+_JOINABLE = ("Lo", "Lm", "Mn", "Mc", "So", "Sk")
+
+
+def _cat(ch: str) -> str:
+    return unicodedata.category(ch) if ch else ""
+
+
+def _hidden_at(text: str, i: int) -> bool:
+    ch = text[i]
+    if ch in "\n\t":
+        return False
+    code = ord(ch)
+    prev = text[i - 1] if i else ""
+    nxt = text[i + 1] if i + 1 < len(text) else ""
+    if ch == "\r":
+        return nxt != "\n"               # a Windows line ending is a line ending
+    if code == 0xFE0F:                    # emoji presentation, after a symbol or in a keycap
+        if _cat(prev).startswith("S"):
+            return False
+        return not (prev and prev in "#*0123456789" and nxt == "\u20e3")
+    if code == 0x200D:                    # joiner, inside an emoji sequence or a joining script
+        return not ((prev == "\ufe0f" or _cat(prev) in _JOINABLE) and _cat(nxt) in _JOINABLE)
+    if code == 0x200C:                    # non-joiner, between letters of a joining script
+        return not (_cat(prev) in ("Lo", "Mn", "Mc") and _cat(nxt) in ("Lo", "Mn", "Mc"))
+    if code in (0x200E, 0x200F, 0x061C):  # direction mark, beside right-to-left text
+        return not any(x and unicodedata.bidirectional(x) in ("R", "AL") for x in (prev, nxt))
+    if 0xFE00 <= code <= 0xFE0E or 0xE0100 <= code <= 0xE01EF or 0x180B <= code <= 0x180F:
+        return True                       # variation selectors, which can carry any bytes
+    if code in _FILLERS:
+        return True
+    return unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cn")
+
 
 def hidden_characters(text: str) -> list[str]:
     """Code points in `text` that a person reading it would not see.
 
-    Controls (other than newline and tab), format characters such as
-    zero-width and bidirectional marks, Unicode tag characters, private-use
-    and unassigned code points.
+    Controls (other than newline, tab and a Windows line ending), format
+    characters such as zero-width and bidirectional marks, tag characters,
+    variation selectors, invisible fillers, private-use and unassigned code
+    points. A handful are part of honest text and are allowed where they do
+    that job and nowhere else: the emoji presentation selector after a symbol,
+    the joiner inside an emoji sequence or a joining script, the non-joiner
+    between such letters, a direction mark beside right-to-left text. That
+    leaves a narrow channel, which is why the runtime still fences a lesson.
     """
     found: list[str] = []
-    for ch in text:
-        if ch in "\n\t":
-            continue
-        if unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cn"):
-            label = f"U+{ord(ch):04X}"
+    for i in range(len(text)):
+        if _hidden_at(text, i):
+            label = f"U+{ord(text[i]):04X}"
             if label not in found:
                 found.append(label)
     return found
@@ -642,7 +681,10 @@ def hidden_characters(text: str) -> list[str]:
 
 def reads_like_instruction(text: object) -> bool:
     """Whether a stored line has the shape of an instruction. Review aid only."""
-    return isinstance(text, str) and any(p.search(text) for p in _INSTRUCTION_SHAPES)
+    if not isinstance(text, str):
+        return False
+    flat = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text))
+    return any(p.search(flat) for p in _INSTRUCTION_SHAPES)
 
 
 def adjudication_record(
@@ -713,7 +755,9 @@ def adjudication_record(
                 "Evidence becomes a lesson shown to every later executor of the "
                 "step, after a person reviews the draft. Zero-width, bidirectional, "
                 "tag and control characters are read by a model and not by that "
-                "person. Send the evidence as plain text."
+                "person. Send the evidence as plain text: pasted text often carries "
+                "a soft hyphen (U+00AD), a byte-order mark (U+FEFF) or terminal "
+                "colour codes (U+001B), and retyping the line removes them."
             ),
         )
     if len(evidence) > MAX_EVIDENCE_CHARS:
