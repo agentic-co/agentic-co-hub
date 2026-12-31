@@ -110,6 +110,9 @@ KINDS = (
     # `WorkAnswered` — an assignee wrote an answer on an open item. It carries
     # the item's id, assignee and time, never the text: a reader follows the id.
     "WorkAnswered",
+    # `WorkRevised` — the filer rewrote an open item's title or description. It
+    # carries the item's id, assignee, new text version and time, never the text.
+    "WorkRevised",
     # ------------------------------------------------------------------ #
     # ASOP v3.6 chain records (agentco/chains.py). A harness running a chain
     # needs to know when the manifest it resolves from has moved — that is an

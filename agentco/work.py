@@ -209,6 +209,13 @@ SETTLE_OUTCOMES = ("done", "declined", "snoozed")
 ANSWER_MAX_CHARS = 2000
 ANSWERS_MAX = 50
 
+#: The bounds on `Queue.revise`. Every prior text is kept on the item, so the
+#: count and the size of one version are both bounded; at the cap a further
+#: revision is refused rather than an old version dropped.
+REVISED_TITLE_MAX_CHARS = 500
+REVISED_DESCRIPTION_MAX_CHARS = 20_000
+REVISIONS_MAX = 100
+
 # Outcomes already recorded. Reporting over any of these would replace a
 # recorded outcome with a later opinion of it — and for the two verify states
 # specifically, it would also let a worker walk its own item out of a failed
@@ -446,6 +453,11 @@ RESERVED_METADATA_KEYS = frozenset({
     # Written only by `Queue.answer`: the answers, when the latest was given,
     # and the (actor, idempotency key) pairs already recorded.
     "answers", "answered_at", "answer_keys",
+    # Written only by `Queue.revise`: the text's version, who last revised it
+    # and when, every earlier text, and the (actor, idempotency key) pairs
+    # already applied. A caller who could set them could forge the history.
+    # `description` is not reserved: the filer sets it when filing.
+    "text_version", "text_revised_at", "text_revised_by", "text_history", "text_keys",
     "verifies", "claims", "lease_report", "verify_parked_at", "verify_resolution",
     "verify_history", "verify_escalated", "verify_quarantined", "verify_retry",
     "verify_verdict", "natural_key_conflict",
@@ -1341,6 +1353,22 @@ def _answer_invalid(message: str) -> Refusal:
 def answered_with(item: "WorkItem", actor: str, key: Optional[str]) -> bool:
     """Whether `actor` already recorded an answer on `item` under `key`."""
     return key is not None and [actor, key] in ((item.metadata or {}).get("answer_keys") or [])
+
+
+def revised_with(item: "WorkItem", actor: str, key: Optional[str]) -> bool:
+    """Whether `actor` already applied a revision of `item` under `key`."""
+    return key is not None and [actor, key] in ((item.metadata or {}).get("text_keys") or [])
+
+
+def text_version(item: "WorkItem") -> int:
+    """The version of an item's title and description: 1 as filed, +1 per revision."""
+    return int((item.metadata or {}).get("text_version") or 1)
+
+
+def _revision_invalid(message: str) -> Refusal:
+    return Refusal(code="revision_invalid", message=message,
+                   remediation="Correct the field and send it again; nothing was stored.",
+                   http_status=400)
 
 
 def _option_labels(item: "WorkItem") -> set:
@@ -3436,6 +3464,119 @@ class Queue:
         except Exception as exc:  # noqa: BLE001
             print(
                 f"agentco: WorkAnswered for {item.id!r} was NOT announced on the "
+                f"feed: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+
+    def revise(
+        self,
+        item_id: str,
+        *,
+        by: str,
+        title: object = None,
+        description: object = None,
+        expected_version: object = None,
+        key: Optional[str] = None,
+    ) -> Optional[WorkItem]:
+        """The filer rewrites an open item's title and/or description.
+
+        The description is `metadata.description`, where a filer puts an item's
+        body. Only the actor that filed the item may (`metadata.filed_by`, the
+        signer the plane stamped): the exact actor, not its party, and an item
+        with no recorded filer can be revised by nobody. A settled item is
+        refused. Each replaced text is appended to `metadata.text_history` as
+        `{version, title, description, replaced_by, replaced_at}`, and
+        `metadata.text_version` counts up from 1. Nothing else changes: status,
+        assignee, lease, gate and answers stay as they were.
+
+        `expected_version`, when given, must be the current version. Text equal
+        to what the item already holds changes nothing. A `key` this actor
+        already used on this item returns the item unchanged.
+        """
+        if title is None and description is None:
+            raise _revision_invalid("nothing to revise; send 'title' and/or 'description'")
+        if title is not None and (
+                not isinstance(title, str) or not title.strip() or len(title) > REVISED_TITLE_MAX_CHARS):
+            raise _revision_invalid(f"'title' must be 1 to {REVISED_TITLE_MAX_CHARS} characters")
+        if description is not None and (
+                not isinstance(description, str) or len(description) > REVISED_DESCRIPTION_MAX_CHARS):
+            raise _revision_invalid(
+                f"'description' must be a string of at most {REVISED_DESCRIPTION_MAX_CHARS} characters")
+        if expected_version is not None and (type(expected_version) is not int or expected_version < 1):
+            raise _revision_invalid("'expected_version' must be a positive integer")
+
+        class Unchanged(Exception):
+            def __init__(self, item: WorkItem):
+                self.item = item
+
+        def rewrite(item: WorkItem) -> dict:
+            metadata = dict(item.metadata or {})
+            if metadata.get(FILED_BY_KEY) != by:
+                raise Refusal(
+                    code="not_the_filer",
+                    message=f"{by!r} did not file {item_id}",
+                    remediation="Sign as the actor that filed the item; nobody else may rewrite it.",
+                    http_status=403,
+                )
+            if revised_with(item, by, key):
+                raise Unchanged(item)  # a replay, even after the item has moved on
+            if item.status in SETTLED:
+                raise LeaseError(f"refusing to revise {item_id}: it is already {item.status.value}.")
+            version = text_version(item)
+            if expected_version is not None and expected_version != version:
+                raise LeaseError(
+                    f"{item_id} is at text version {version}, not {expected_version}. "
+                    f"Read it again and apply your change to the current version."
+                )
+            held = metadata.get("description")
+            new_title = item.title if title is None else title
+            new_description = held if description is None else description
+            if (new_title, new_description) == (item.title, held):
+                raise Unchanged(item)
+            history = list(metadata.get("text_history") or [])
+            if len(history) >= REVISIONS_MAX:
+                raise Refusal(
+                    code="revisions_full",
+                    message=f"{item_id} has already been revised {REVISIONS_MAX} times",
+                    remediation="Close the item and file a new one.",
+                    http_status=409,
+                )
+            stamp = _iso(_now())
+            metadata["text_history"] = [*history, {
+                "version": version, "title": item.title, "description": held,
+                "replaced_by": by, "replaced_at": stamp,
+            }]
+            metadata.update({"text_version": version + 1, "text_revised_by": by, "text_revised_at": stamp})
+            if description is not None:
+                metadata["description"] = description
+            if key is not None:
+                metadata["text_keys"] = [*list(metadata.get("text_keys") or []), [by, key]]
+            return {"title": new_title, "metadata": metadata}
+
+        try:
+            item = self._mutate(item_id, rewrite)
+        except Unchanged as same:
+            return same.item
+        if item is not None:
+            self._announced_revised(item, by)
+        return item
+
+    def _announced_revised(self, item: "WorkItem", by: str) -> None:
+        """Say on the feed that an item's text changed: a pointer, never the text.
+
+        Runs after the write has committed and never fails it."""
+        if self.announce is None:
+            return
+        try:
+            self.announce("WorkRevised", by, {
+                "itemId": item.id,
+                "assignedAgent": item.assigned_agent,
+                "version": text_version(item),
+                "revisedAt": (item.metadata or {}).get("text_revised_at"),
+            })
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"agentco: WorkRevised for {item.id!r} was NOT announced on the "
                 f"feed: {type(exc).__name__}: {exc}",
                 file=sys.stderr,
             )

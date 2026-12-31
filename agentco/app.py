@@ -23,6 +23,7 @@ is one for a laptop.
     `POST /work/pull`             — claim the next ready item, fenced
     `POST /work/{id}/report`      — terminal outcome, fenced on the attempt
     `GET  /work?status=|ready=`   — the queue as it stands
+    `POST /work/{id}/revise`      — the filer rewrites an open item's text
     `POST /sops`                  — author version 1 of an ASOP, as a draft
     `POST /sops/{id}/revise`      — the next version; this is how a lesson travels
     `POST /sops/{id}/activate`    — make one version the default for every reader
@@ -181,6 +182,9 @@ ROUTE_BODIES: dict[tuple[str, str], "wire.Body"] = {
         ("outcome", "result", "until"), "the outcome an assignee settles an item with"),
     ("POST", "/work/{item_id}/answer"): wire.strict(
         ("text", "option", "idempotencyKey"), "what an assignee said, and the key that makes a retry one answer"),
+    ("POST", "/work/{item_id}/revise"): wire.strict(
+        ("title", "description", "expected_version", "idempotencyKey"),
+        "an item's new text, the version it was read at, and the key that makes a retry one revision"),
     ("POST", "/work/{item_id}/adjudicate"): wire.strict(
         ("verdict", "evidence", "idempotencyKey"), "the adjudication record and its idempotency key",
         refused_by_name=("adjudicator", "by")),
@@ -1087,6 +1091,33 @@ def create_app(
             return {"state": "accepted", "item": json.loads(item.to_json())}
 
         return await _handle(request, "work_answer", work)
+
+    @app.post("/work/{item_id}/revise")
+    async def post_work_revise(item_id: str, request: Request) -> JSONResponse:
+        """The filer rewrites an open item's title and/or description.
+
+        Who filed it is the signature recorded at filing, and who is asking is
+        the signature on this request; the core compares them under its lock
+        (`Queue.revise`), so no field of the body can name either.
+        """
+
+        def work(actor: str, payload: dict) -> dict:
+            try:
+                item = queue.revise(
+                    item_id,
+                    by=actor,
+                    title=payload.get("title"),
+                    description=payload.get("description"),
+                    expected_version=payload.get("expected_version"),
+                    key=idempotency.clean(pl.opt_str(payload, "idempotencyKey")),
+                )
+            except (WorkError, ValueError) as exc:
+                raise _work_refusal(exc) from exc
+            if item is None:
+                raise unknown_item(item_id, "revise")
+            return {"state": "accepted", "item": json.loads(item.to_json())}
+
+        return await _handle(request, "work_revise", work)
 
     @app.post("/work/pull")
     async def post_work_pull(request: Request) -> JSONResponse:
