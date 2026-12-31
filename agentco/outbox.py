@@ -38,7 +38,7 @@ removed from the outbox only after they have a terminal receipt. A drainer that
 dies between publishing and truncating will publish those lines again on the
 next run, and every verb the hub could otherwise act on twice (`claim_scope`,
 `snapshot`, `work_report`, `attest`, `adjudicate`, `sop_revise`, `sop_activate`,
-`memory_create`) carries the line id as its idempotency key, so the hub returns the recorded
+`memory_create`, `work_revise`) carries the line id as its idempotency key, so the hub returns the recorded
 outcome and the retry is free (`release_scope` is idempotent by state). The alternative ordering — truncate first, then publish — loses the write
 outright on the same crash. A silently dropped claim is the failure the registry
 exists to prevent, and a duplicate one is visible and harmless.
@@ -124,6 +124,11 @@ PUSH_VERBS: tuple[str, ...] = (
     # work class of ADR 0013 section 3.6. It says something about work that
     # already exists and is yours; it files nothing and closes nothing.
     "work_answer",
+    # The filer's new title or description for an item it filed:
+    # `POST /work/{id}/revise`. It files nothing and moves nothing; the hub
+    # refuses anyone but the actor that filed the item. `expected_version` is
+    # required here, as for `memory_revise`.
+    "work_revise",
 )
 
 # Reserved for the push set, blocked on their transport rather than on a
@@ -151,6 +156,10 @@ MEMORY_REVISE_KEYS: tuple[str, ...] = ("title", "body", "kind", "tags", "applies
 # What a `work_answer` line carries: the item (camelCase, as the other work
 # verbs spell it) and the body of `POST /work/{id}/answer` less the key.
 WORK_ANSWER_KEYS: tuple[str, ...] = ("text", "option")
+
+# What `POST /work/{id}/revise` can change (its `ROUTE_BODIES` entry less
+# `expected_version` and the idempotency key; a test pins the two together).
+WORK_REVISE_KEYS: tuple[str, ...] = ("title", "description")
 
 # The item id becomes part of the request path, so it is one plain segment.
 _ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -294,6 +303,8 @@ def validate_line(record: Any) -> dict:
         _validate_memory_revise(payload)
     elif verb == "work_answer":
         _validate_work_answer(payload)
+    elif verb == "work_revise":
+        _validate_work_revise(payload)
 
     line_id = record.get("line_id")
     if not isinstance(line_id, str) or not line_id.strip():
@@ -418,6 +429,39 @@ def _validate_work_answer(payload: dict) -> None:
             code=OUTBOX_REFUSED,
             message="work_answer requires `text`, what you are answering",
             remediation="Send a non-empty string.",
+        )
+
+
+def _validate_work_revise(payload: dict) -> None:
+    """The shape only; length, the item's state and who filed it are the hub's."""
+    allowed = ("itemId", "expected_version", *WORK_REVISE_KEYS)
+    unknown = sorted(set(payload) - set(allowed))
+    if unknown:
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message=f"work_revise payload has unknown key(s) {unknown}",
+            remediation=f"The payload's keys are {list(allowed)}; the drainer's signature is who revised.",
+        )
+    item_id = payload.get("itemId")
+    if not isinstance(item_id, str) or not _ITEM_ID.fullmatch(item_id):
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message="work_revise requires `itemId`, the id of the item to revise",
+            remediation="Send the id as the hub gave it.",
+        )
+    version = payload.get("expected_version")
+    if type(version) is not int or version < 1:
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message="work_revise requires `expected_version`, the text version the change was made against",
+            remediation=("Send the item's `metadata.text_version` as an integer (1 when it has none). "
+                         "Without it a line sent late would overwrite a newer text."),
+        )
+    if not set(payload) & set(WORK_REVISE_KEYS):
+        raise Refusal(
+            code=OUTBOX_REFUSED,
+            message="work_revise changes nothing",
+            remediation=f"Send any of {list(WORK_REVISE_KEYS)}.",
         )
 
 
@@ -841,6 +885,15 @@ def registry_publisher(registry) -> Callable[[dict], dict]:
                 payload["itemId"],
                 payload["text"],
                 option=payload.get("option"),
+                agent_label=label,
+                idempotency_key=record["line_id"],
+            )
+        if verb == "work_revise":
+            return registry.work_revise(
+                payload["itemId"],
+                payload["expected_version"],
+                title=payload.get("title"),
+                description=payload.get("description"),
                 agent_label=label,
                 idempotency_key=record["line_id"],
             )
