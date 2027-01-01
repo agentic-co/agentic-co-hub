@@ -95,6 +95,8 @@ def test_the_push_set_carries_reports_and_not_filings():
         "memory_revise",
         # An assignee's words on an item already theirs; it files nothing.
         "work_answer",
+        # The filer's new text for an item it filed; it files and moves nothing.
+        "work_revise",
     }
 
 

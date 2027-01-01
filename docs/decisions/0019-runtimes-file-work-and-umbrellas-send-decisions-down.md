@@ -95,6 +95,30 @@ or parking the item. Body `{"text", "option"?, "idempotencyKey"?}`. Verb `work_a
 - The feed gets `WorkAnswered` with the item's id, assignee and time, never the text.
 - `answers`, `answered_at` and `answer_keys` are plane-owned metadata keys.
 
+### 2b. The filer revises the text: `POST /work/{id}/revise`
+
+An item whose source moved on showed the text it was filed with for as long as it stayed open. Body
+`{"title"?, "description"?, "expected_version"?, "idempotencyKey"?}`, at least one of the first two.
+Verb `work_revise`. The hub's copy is the current one.
+
+- **Only the actor that filed it** (`metadata.filed_by`, stamped from the signature), else
+  `not_the_filer`, 403. The exact actor: not the assignee, not another credential of the same party,
+  not the operator. An item with no recorded filer (filed before the stamp existed, or in process)
+  cannot be revised.
+- **Open items only.** A settled item is `work_conflict`, 409, as for `/answer`. A leased one is not
+  refused. An unknown id is `work_item_unknown`, 404.
+- **`title`** is 1 to 500 characters and **`description`** (`metadata.description`) at most 20000,
+  else `revision_invalid`, 400. Any other key is 422.
+- **Every earlier text is kept** in `metadata.text_history` as `{version, title, description,
+  replaced_by, replaced_at}`; `metadata.text_version` counts from 1 (absent means 1), with
+  `text_revised_by` and `text_revised_at`. Read it with `GET /work/{id}`. An item takes 100
+  revisions; the next is `revisions_full`, 409, and nothing is dropped.
+- A stale `expected_version` is `work_conflict`, 409. Text equal to the current text changes
+  nothing. A repeated `idempotencyKey` from the same actor returns the item unchanged.
+- The feed gets `WorkRevised` with the item's id, assignee, version and time, never the text.
+- `text_version`, `text_history`, `text_revised_by`, `text_revised_at` and `text_keys` are
+  plane-owned metadata keys; `description` stays the filer's to set when filing.
+
 ### 3. An umbrella sends a decision down as a work item
 
 [`0017`](0017-umbrella-hubs.md) says "writes go to the member through the ordinary routes, by a credential the

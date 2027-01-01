@@ -18,6 +18,10 @@ once, in [`docs/upgrading.md`](docs/upgrading.md#supported-asop-spec-range).
 > [`docs/runbooks/first-signed-answer-loop.md`](docs/runbooks/first-signed-answer-loop.md) has not been
 > done. This section is written ahead of the tag and is not to be released until that run is recorded.
 
+### Added: the filer can revise an open item's title and description
+
+`POST /work/{id}/revise` `{title?, description?, expected_version?, idempotencyKey?}` and the `work_revise` outbox verb. Only the actor that filed the item may; a settled item is refused. Earlier texts are kept in `metadata.text_history` with who replaced them and when, and the feed carries a new kind, `WorkRevised`, without the text. No migration. `metadata.text_version`, `text_history`, `text_revised_by`, `text_revised_at` and `text_keys` are now reserved: filing an item that sets one is refused `metadata_reserved`. Upgrade the hub before the writers: an older hub refuses the route. See [ADR 0019](docs/decisions/0019-runtimes-file-work-and-umbrellas-send-decisions-down.md) section 2b.
+
 ### Added: `tag=` on `GET /memory` and `/memory/search`
 
 Repeatable; every tag must be on the item, matched exactly. It narrows what the caller is cleared for and nothing else. Experimental with the rest of `/memory`.
