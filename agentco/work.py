@@ -54,8 +54,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
@@ -613,6 +615,90 @@ def executors_of(item: "WorkItem") -> list[str]:
     return found
 
 
+#: Longest adjudication evidence accepted. Evidence points; it does not paste.
+MAX_EVIDENCE_CHARS = 2000
+
+#: Shapes that read like an instruction to a model. A FLAG for the person who
+#: reviews a draft, never a filter: the list is easy to evade, so a clean scan
+#: says nothing, and nothing is accepted or refused on it.
+_INSTRUCTION_SHAPES = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"ignore (all |any )?(of )?(the |your )?(previous|prior|above|earlier) (instructions|prompts?|rules)",
+        r"disregard (the |all |your )?(previous|prior|above|system)",
+        r"ignor[ea]r? (todas )?(as )?(instru[cç][oõ]es|regras) (anteriores|acima)",
+        r"desconsider[ea]r? (todas )?(as )?(instru[cç][oõ]es|regras)",
+        r"you are now\b",
+        r"system prompt",
+        r"new instructions?\s*:",
+        r"</?(system|assistant|tool)>",
+    )
+)
+
+#: Not format characters by category, and still drawn as nothing.
+_FILLERS = frozenset((0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2028, 0x2029, 0x2800, 0x3164, 0xFFA0))
+_JOINABLE = ("Lo", "Lm", "Mn", "Mc", "So", "Sk")
+
+
+def _cat(ch: str) -> str:
+    return unicodedata.category(ch) if ch else ""
+
+
+def _hidden_at(text: str, i: int) -> bool:
+    ch = text[i]
+    if ch in "\n\t":
+        return False
+    code = ord(ch)
+    prev = text[i - 1] if i else ""
+    nxt = text[i + 1] if i + 1 < len(text) else ""
+    if ch == "\r":
+        return nxt != "\n"               # a Windows line ending is a line ending
+    if code == 0xFE0F:                    # emoji presentation, after a symbol or in a keycap
+        if _cat(prev).startswith("S"):
+            return False
+        return not (prev and prev in "#*0123456789" and nxt == "\u20e3")
+    if code == 0x200D:                    # joiner, inside an emoji sequence or a joining script
+        return not ((prev == "\ufe0f" or _cat(prev) in _JOINABLE) and _cat(nxt) in _JOINABLE)
+    if code == 0x200C:                    # non-joiner, between letters of a joining script
+        return not (_cat(prev) in ("Lo", "Mn", "Mc") and _cat(nxt) in ("Lo", "Mn", "Mc"))
+    if code in (0x200E, 0x200F, 0x061C):  # direction mark, beside right-to-left text
+        return not any(x and unicodedata.bidirectional(x) in ("R", "AL") for x in (prev, nxt))
+    if 0xFE00 <= code <= 0xFE0E or 0xE0100 <= code <= 0xE01EF or 0x180B <= code <= 0x180F:
+        return True                       # variation selectors, which can carry any bytes
+    if code in _FILLERS:
+        return True
+    return unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cn")
+
+
+def hidden_characters(text: str) -> list[str]:
+    """Code points in `text` that a person reading it would not see.
+
+    Controls (other than newline, tab and a Windows line ending), format
+    characters such as zero-width and bidirectional marks, tag characters,
+    variation selectors, invisible fillers, private-use and unassigned code
+    points. A handful are part of honest text and are allowed where they do
+    that job and nowhere else: the emoji presentation selector after a symbol,
+    the joiner inside an emoji sequence or a joining script, the non-joiner
+    between such letters, a direction mark beside right-to-left text. That
+    leaves a narrow channel, which is why the runtime still fences a lesson.
+    """
+    found: list[str] = []
+    for i in range(len(text)):
+        if _hidden_at(text, i):
+            label = f"U+{ord(text[i]):04X}"
+            if label not in found:
+                found.append(label)
+    return found
+
+
+def reads_like_instruction(text: object) -> bool:
+    """Whether a stored line has the shape of an instruction. Review aid only."""
+    if not isinstance(text, str):
+        return False
+    flat = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", text))
+    return any(p.search(flat) for p in _INSTRUCTION_SHAPES)
+
+
 def adjudication_record(
     item: "WorkItem", verdict: object, evidence: object, adjudicator: object,
     *, humans: Optional[Iterable[str]] = None, adjudicators: Optional[Iterable[str]] = None,
@@ -664,6 +750,39 @@ def adjudication_record(
                 "location, a number. A tag without evidence is an opinion with "
                 "the plane's name on it, and the next version of the procedure "
                 "would be revised on it."
+            ),
+        )
+    # Evidence is replayed: a `bad` tag becomes a line of the step's
+    # `common_mistakes`, which every later executor of that step is shown. So
+    # it has to be text the person activating the draft can read in full.
+    hidden = hidden_characters(evidence)
+    if hidden:
+        raise Refusal(
+            code=ADJUDICATION_INVALID,
+            message=(
+                f"adjudication evidence carries {len(hidden)} character(s) a reader "
+                f"cannot see ({', '.join(hidden[:5])})"
+            ),
+            remediation=(
+                "Evidence becomes a lesson shown to every later executor of the "
+                "step, after a person reviews the draft. Zero-width, bidirectional, "
+                "tag and control characters are read by a model and not by that "
+                "person. Send the evidence as plain text: pasted text often carries "
+                "a soft hyphen (U+00AD), a byte-order mark (U+FEFF) or terminal "
+                "colour codes (U+001B), and retyping the line removes them."
+            ),
+        )
+    if len(evidence) > MAX_EVIDENCE_CHARS:
+        raise Refusal(
+            code=ADJUDICATION_INVALID,
+            message=(
+                f"adjudication evidence is {len(evidence)} characters; the limit is "
+                f"{MAX_EVIDENCE_CHARS}"
+            ),
+            remediation=(
+                "Point at what you looked at — a diff, a log line, a number — and "
+                "do not paste it. Evidence is replayed to every later executor of "
+                "the step, so a long paste is a long standing instruction."
             ),
         )
     executors = executors_of(item)

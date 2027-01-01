@@ -69,6 +69,7 @@ from agentco.work import (
     _iso,
     _now,
     pin_of,
+    reads_like_instruction,
     reject_reserved,
     rerun_pending,
     self_verifying_gate,
@@ -1500,6 +1501,8 @@ class SopLibrary:
                 "at": adjudication.get("at"),
                 "proposedIn": adjudication.get(PROPOSED_KEY),
                 "flags": (meta.get("plan_vs_actual") or {}).get("flags"),
+                # A review aid for whoever activates the draft, never a filter.
+                "readsLikeInstruction": reads_like_instruction(adjudication.get("evidence")),
             }
             (revisions if entry["verdict"] == "good" else root_cause).append(entry)
         revisions.sort(key=lambda e: e["at"] or "")
